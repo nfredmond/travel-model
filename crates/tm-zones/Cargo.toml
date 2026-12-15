@@ -1,0 +1,22 @@
+[package]
+name = "tm-zones"
+description = "Zone system (one zone per census block group) and the land-use table in Travel Model One (MTC) layout, built from public data."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tm-data = { path = "../tm-data" }
+tm-core.workspace = true
+libm.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# The engine's own CSV reader, to prove land_use.csv reads with the column
+# types the model expects.
+tm-abm = { path = "../tm-abm" }
+
+[lints]
+workspace = true

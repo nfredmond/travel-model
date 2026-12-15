@@ -1,0 +1,20 @@
+[package]
+name = "tm-net"
+description = "Road network kernels: graph, shortest paths, skims, volume-delay functions, traffic assignment."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tm-core.workspace = true
+# tan, asinh, atan, sinh, and asin for the transit graph builder's
+# projections and great-circle distances; tm-core wraps the same crate but
+# not these functions.
+libm.workspace = true
+
+[dev-dependencies]
+tm-parity.workspace = true
+
+[lints]
+workspace = true

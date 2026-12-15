@@ -1,0 +1,33 @@
+# work_from_home: whether each worker works from home on the modeled day.
+#
+# Adapted from ActivitySim v1.6.0 (commit 8ca6741c83e44e70fbfe718cb91066dece989805),
+# activitysim/examples/prototype_mwcog/configs/work_from_home.yaml.
+# Copyright (c) Zephyr Foundation. BSD 3-Clause License; see LICENSE.txt.
+#
+# Changes from the MWCOG file (see README.md):
+# - preprocessor is a list. The first entry, work_from_home_annotate_persons_sex.csv,
+#   is new: it copies prototype_mtc's `sex` column to the `SEX` name MWCOG's files read.
+#   The second entry is MWCOG's preprocessor, unchanged.
+# - WORK_FROM_HOME_CHOOSER_FILTER names the column whose workers the target-share loop
+#   counts. It has no effect until a run's override file sets WORK_FROM_HOME_ITERATIONS,
+#   WORK_FROM_HOME_TARGET_PERCENT, WORK_FROM_HOME_TARGET_PERCENT_TOLERANCE, and
+#   WORK_FROM_HOME_COEFFICIENT_CONSTANT (coef_work_from_home_constant). The last is left
+#   out here because ActivitySim 1.6.0 types it as a number and rejects a coefficient
+#   name (abm/models/work_from_home.py:42), although its loop looks it up by name (:168-179).
+
+SPEC: work_from_home.csv
+COEFFICIENTS: work_from_home_coeffs.csv
+
+LOGIT_TYPE: MNL
+
+WORK_FROM_HOME_ALT: 0
+
+DEST_CHOICE_COLUMN_NAME: workplace_zone_id
+
+WORK_FROM_HOME_CHOOSER_FILTER: is_worker
+
+preprocessor:
+  - SPEC: work_from_home_annotate_persons_sex
+    DF: persons
+  - SPEC: work_from_home_annotate_persons_preprocessor
+    DF: persons

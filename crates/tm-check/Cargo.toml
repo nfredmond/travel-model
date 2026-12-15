@@ -1,0 +1,22 @@
+[package]
+name = "tm-check"
+description = "The reality check: model results beside public observed data (ACS, LODES, HPMS, NTD), with published guideline ranges and no pass or fail badges."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libm.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tm-core.workspace = true
+tm-data = { path = "../tm-data" }
+tm-roadnet = { path = "../tm-roadnet" }
+
+[dev-dependencies]
+csv.workspace = true
+tm-parity.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,28 @@
+[package]
+name = "tm-transit"
+description = "Schedule-based transit skims from GTFS with range RAPTOR, in the layout MTC Travel Model One (ActivitySim prototype_mtc) reads."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# GTFS feeds as tm-data reads them, and GTFS dates.
+tm-data = { path = "../tm-data" }
+# Software sin, cos, and asin for walk distances, so distances have the same
+# bits on every operating system.
+libm.workspace = true
+serde.workspace = true
+# Frequency-based assignment (optimal strategies) on the same timetable,
+# for comparison with the RAPTOR loads; see `frequency`.
+tm-net = { path = "../tm-net" }
+
+[dev-dependencies]
+# Reads the column list of the prototype_mtc skims fixture.
+tm-parity = { path = "../tm-parity" }
+# The live test reads stop_times.txt straight from a cached feed to check
+# itineraries; same version and features as tm-data.
+zip = { version = "9.5.1", default-features = false, features = ["deflate-flate2"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="data:," />
+    <title>Travel Model</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to main content</a>
+    <header class="page-header">
+      <div class="header-inner">
+        <p class="app-name">
+          <svg viewBox="0 0 40 40" width="38" height="38" fill="none" aria-hidden="true">
+            <path d="M6 30h12c9 0 3-19 12-19h4M8 10h3c9 0 5 20 18 20h5" stroke="#73dfc5" stroke-width="3.25" stroke-linecap="round" />
+            <g fill="#fff"><circle cx="7" cy="10" r="4"/><circle cx="7" cy="30" r="4"/><circle cx="33" cy="11" r="4"/><circle cx="33" cy="30" r="4"/></g>
+          </svg>
+          Travel Model
+        </p>
+        <nav aria-label="Model workflow">
+          <ol class="steps">
+            <li><a href="#region" data-screen="region"><span>1</span> Region</a></li>
+            <li><a href="#data" data-screen="data"><span>2</span> Data</a></li>
+            <li><a href="#run" data-screen="run"><span>3</span> Run</a></li>
+            <li><a href="#results" data-screen="results"><span>4</span> Results</a></li>
+          </ol>
+          <a class="about-link" href="#about" data-screen="about">About</a>
+        </nav>
+      </div>
+      <p id="app-error" class="error" role="alert"></p>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <!-- Screen 1 -->
+      <section id="screen-region" class="screen" aria-labelledby="region-heading" hidden>
+        <h1 id="region-heading" tabindex="-1">Choose a study area</h1>
+        <p class="lead">
+          Select counties on the map or search by name. A city or metropolitan planning area selects the whole counties it touches.
+        </p>
+
+        <div id="picker-loading" class="status" role="status" aria-live="polite"></div>
+        <p id="picker-progress" class="hint"></p>
+        <div id="picker-problems"></div>
+
+        <div class="region-layout">
+          <div class="region-controls">
+            <div class="field">
+              <label for="search">Find a county, city or MPO</label>
+              <input id="search" type="search" placeholder="Name or county code" autocomplete="off" spellcheck="false" aria-describedby="search-hint" disabled />
+              <p id="search-hint" class="hint">Try “Nevada County, CA” or “06057”.</p>
+            </div>
+            <p id="search-count" class="visually-hidden" role="status" aria-live="polite"></p>
+            <div id="search-results" class="search-results"></div>
+
+            <div id="proposal" class="proposal" hidden></div>
+
+            <div class="selection-title">
+              <h2 id="selection-heading">Study area</h2>
+              <button id="clear" type="button" class="quiet" hidden>Clear all</button>
+            </div>
+            <div id="selection"></div>
+            <div class="field" id="region-name-field" hidden>
+              <label for="region-name">Study area name</label>
+              <input id="region-name" type="text" autocomplete="off" />
+            </div>
+            <div class="actions">
+              <button id="continue" type="button" class="primary" disabled aria-describedby="continue-hint">Review data <span aria-hidden="true">→</span></button>
+            </div>
+            <p id="continue-hint" class="hint" role="status">Add at least one county to continue.</p>
+            <p id="region-error" class="error" role="alert"></p>
+          </div>
+
+          <div class="region-map">
+            <div class="map-toolbar">
+              <label for="map-area" class="visually-hidden">Show an area on the map</label>
+              <select id="map-area" disabled>
+                <option value="main">Contiguous US</option>
+                <option value="ak">Alaska</option>
+                <option value="hi">Hawaii</option>
+                <option value="pr">Puerto Rico</option>
+              </select>
+              <button id="map-fit" type="button" disabled>Zoom to selection</button>
+              <button id="map-reset" type="button" disabled>Reset view</button>
+            </div>
+            <div id="map" class="map" role="region" aria-label="County map"><p class="map-pending">County boundaries will appear here when the map loads.</p></div>
+            <div class="county-key"><span class="key-selected">Selected</span><span id="county-hover" aria-hidden="true">Point to a county for its name</span></div>
+            <p id="map-source" class="hint"></p>
+          </div>
+        </div>
+
+        <details id="picker-sources" class="sources">
+          <summary>Sources and coverage</summary>
+          <p id="picker-count" class="hint"></p>
+          <p id="coverage-note" class="hint"></p>
+          <div id="picker-sources-body"></div>
+        </details>
+      </section>
+
+      <!-- Screen 2 -->
+      <section id="screen-data" class="screen" aria-labelledby="data-heading" hidden>
+        <h1 id="data-heading" tabindex="-1">Review public data</h1>
+        <div id="data-region"></div>
+        <div class="data-setup" id="data-setup" hidden>
+        <div id="data-interrupted"></div>
+
+        <div class="field checkbox">
+          <input id="offline" type="checkbox" />
+          <label for="offline">Use downloaded files only and list any missing files</label>
+        </div>
+
+        <div class="actions">
+          <a class="button-link primary" id="data-continue" href="#run">Review run settings <span aria-hidden="true">→</span></a>
+          <button id="check" type="button">Check again</button>
+          <button id="download" type="button" hidden>Download</button>
+          <button id="cancel" type="button" hidden>Cancel</button>
+        </div>
+        <p class="hint">
+          A run downloads missing public files automatically when online. You can also download them here for later use.
+        </p>
+        <div id="data-size" hidden></div>
+        <details id="nces" class="agreement">
+          <summary>Add private schools (optional)</summary>
+          <p>
+            The app can add private schools from the NCES Private School Survey. NCES asks every user of that file to
+            accept this agreement before using it:
+          </p>
+          <p id="nces-text"></p>
+          <div class="field checkbox">
+            <input id="nces-accept" type="checkbox" aria-describedby="nces-state" />
+            <label for="nces-accept">I have read the NCES Data Usage Agreement and I accept it. Add the Private School Survey to this region's data.</label>
+          </div>
+          <p id="nces-state" class="hint"></p>
+        </details>
+        </div>
+        <div id="data-job" class="status" role="status" aria-live="polite"></div>
+        <div id="data-progress"></div>
+        <p id="data-error" class="error" role="alert"></p>
+        <div id="data-report"></div>
+      </section>
+
+      <!-- Screen 3 -->
+      <section id="screen-run" class="screen" aria-labelledby="run-heading" hidden>
+        <h1 id="run-heading" tabindex="-1">Run the model</h1>
+        <p id="run-status-label" class="notice"></p>
+        <div id="run-unfinished"></div>
+
+        <!-- The form for a new run sits here until a run starts; then it moves below that run's stages. -->
+        <div id="run-setup-top">
+          <div id="run-setup">
+            <h2 id="run-setup-heading">Start a new run</h2>
+            <div id="run-region"></div>
+            <div id="run-size" hidden></div>
+            <p class="hint">The standard run models one weekday. It includes work from home, trucks and travel across the region boundary.</p>
+            <details id="run-settings" class="run-settings">
+            <summary>Model settings <span id="settings-summary">Standard run</span></summary>
+            <div class="field">
+              <label for="seed">Random seed</label>
+              <input id="seed" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" class="short" aria-describedby="seed-hint seed-error" />
+              <p id="seed-hint" class="hint">
+                Keep the same seed, data, settings and app version to repeat a run.
+              </p>
+              <p id="seed-error" class="error" role="alert"></p>
+            </div>
+            <div class="field checkbox">
+              <input id="single-worker" type="checkbox" aria-describedby="single-worker-hint" />
+              <label for="single-worker">Use one model worker</label>
+            </div>
+            <p id="single-worker-hint" class="hint">
+              This can reduce memory use during household choices, transit routing and road assignment.
+              It takes longer and keeps the same model settings and seed.
+            </p>
+            <fieldset class="model-options">
+              <legend>Household behavior</legend>
+              <p class="hint">Choose one. The three extensions change some of the same assumptions.</p>
+              <label><input id="standard-households" type="radio" name="household-model" checked /> Standard model</label>
+              <label><input id="telecommute" type="radio" name="household-model" aria-describedby="telecommute-hint" /> Hybrid work</label>
+              <p id="telecommute-hint" class="hint"></p>
+              <label><input id="vehicles" type="radio" name="household-model" aria-describedby="vehicles-hint" /> Household vehicles and fuel types</label>
+              <p id="vehicles-hint" class="hint"></p>
+              <label><input id="school-escorting" type="radio" name="household-model" aria-describedby="school-escorting-hint" /> School drop-offs and pickups</label>
+              <p id="school-escorting-hint" class="hint"></p>
+            </fieldset>
+            <div class="field checkbox">
+              <input id="adjust-constants" type="checkbox" aria-describedby="adjust-constants-hint" />
+              <label for="adjust-constants">Adjust constants and distance terms to local data</label>
+            </div>
+            <p id="adjust-constants-hint" class="hint">
+              The model tries to match local vehicle ownership, commute mode and commute distance.
+              This takes longer and may miss the targets. Time and cost coefficients stay fixed.
+              The results remain uncalibrated.
+            </p>
+            <div class="field checkbox">
+              <input id="mtc-volume-delay" type="checkbox" aria-describedby="mtc-volume-delay-hint" />
+              <label for="mtc-volume-delay">Test Bay Area road delay assumptions</label>
+            </div>
+            <p id="mtc-volume-delay-hint" class="hint"></p>
+            <div class="field checkbox">
+              <input id="explicit-error-terms" type="checkbox" aria-describedby="explicit-error-terms-hint" />
+              <label for="explicit-error-terms">Reduce random variation between scenarios</label>
+            </div>
+            <p id="explicit-error-terms-hint" class="hint"></p>
+            </details>
+            <div class="actions">
+              <button id="run-start" type="button" class="primary" aria-describedby="run-setup-note">Start the run</button>
+            </div>
+            <p id="run-setup-note" class="hint"></p>
+          </div>
+        </div>
+
+        <div id="run-job" class="status" role="status" aria-live="polite"></div>
+        <div class="actions">
+          <button id="run-cancel" type="button" hidden>Stop the run</button>
+          <button id="run-resume" type="button" class="primary" hidden>Resume the run</button>
+          <button id="run-resume-single" type="button" hidden>Resume with one worker</button>
+          <a id="run-see-results" class="button-link primary" href="#results" hidden>See the results</a>
+        </div>
+        <div id="run-failure"></div>
+        <p id="run-error" class="error" role="alert"></p>
+        <div id="run-progress"></div>
+
+        <h2 id="run-stages-heading">Stages of a run</h2>
+        <ol id="run-stages" class="stage-list" aria-labelledby="run-stages-heading"></ol>
+        <p id="run-times-source" class="hint"></p>
+        <div id="run-iterations"></div>
+        <div id="run-warnings"></div>
+
+        <div id="run-setup-bottom"></div>
+
+        <h2 id="runs-heading">Earlier runs</h2>
+        <p id="runs-folder" class="hint"></p>
+        <p id="runs-status" class="visually-hidden" role="status" aria-live="polite"></p>
+        <div id="runs-list"></div>
+
+        <details class="open-run-panel">
+        <summary id="open-heading">Open an existing run folder</summary>
+        <p>
+          The command line writes the same run folder this app does. To read one here, give the path of the folder
+          that holds <code>run.json</code>. In File Explorer, select the folder, choose Copy as path, and paste it.
+        </p>
+        <div class="field">
+          <label for="open-path">Path of the run folder</label>
+          <input id="open-path" type="text" autocomplete="off" spellcheck="false" class="wide" aria-describedby="open-error" />
+        </div>
+        <div class="actions">
+          <button id="open-run" type="button">Open this run folder</button>
+        </div>
+        <p id="open-error" class="error" role="alert"></p>
+        </details>
+      </section>
+
+      <!-- Screen 4 -->
+      <section id="screen-results" class="screen" aria-labelledby="results-heading" hidden>
+        <h1 id="results-heading" tabindex="-1">Results</h1>
+        <div id="results-empty"></div>
+        <p id="results-error" class="error" role="alert"></p>
+        <div id="results-body" hidden>
+          <!-- The status label stays in view on every results view. -->
+          <p id="results-label" class="status-label"></p>
+          <div class="results-header">
+          <div id="results-run"></div>
+          <div class="actions">
+            <button id="results-open-folder" type="button">Open the run folder</button>
+            <a class="button-link" href="#run">Choose another run</a>
+          </div>
+          </div>
+          <p id="results-folder-status" class="hint" role="status" aria-live="polite"></p>
+
+          <div id="results-tabs" class="tabs" role="tablist" aria-label="Results views"></div>
+          <div id="results-panels"></div>
+        </div>
+      </section>
+
+      <!-- About -->
+      <section id="screen-about" class="screen" aria-labelledby="about-heading" hidden>
+        <h1 id="about-heading" tabindex="-1">About this app</h1>
+        <p class="version">Travel Model, version <span id="app-version">unknown</span></p>
+        <p id="mode-note" class="mode-note" hidden></p>
+        <h2 id="status-heading">Status</h2>
+        <p class="notice">
+          This app models a weekday using public data. Results are uncalibrated. Most travel choices use coefficients
+          borrowed from the San Francisco Bay Area’s Travel Model One. Optional adjustments fit selected local totals.
+          Review the comparisons, sources and limits for each run before drawing conclusions.
+        </p>
+        <p id="cache-dir"></p>
+
+        <h2 id="ledger-heading">Parity ledger</h2>
+        <p>
+          These tests compare selected calculations with ActivitySim 1.6.0 and AequilibraE 1.7.2 using the same inputs.
+          The results apply to the cases listed here. They do not establish how well the model predicts travel in your study area.
+        </p>
+        <div id="ledger">
+          <p>No comparisons recorded yet.</p>
+        </div>
+        <h2 id="notices-heading">Open-source licenses</h2>
+        <p>
+          MapLibre GL JS draws the map. Its license and the licenses of its dependencies appear below.
+          The install folder includes <code>THIRD-PARTY-NOTICES.md</code>, the full license texts and
+          a first-run guide in <code>START-HERE.txt</code>.
+        </p>
+        <details id="notices" class="notices-text">
+          <summary>License notices for MapLibre GL JS and its packages</summary>
+          <pre id="notices-text" class="license-text" tabindex="0" role="region" aria-labelledby="notices-heading">Open this section to load the notices.</pre>
+        </details>
+        <p id="load-error" class="error" role="status"></p>
+      </section>
+    </main>
+  </body>
+</html>

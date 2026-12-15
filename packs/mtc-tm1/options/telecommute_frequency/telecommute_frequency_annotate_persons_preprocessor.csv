@@ -1,0 +1,4 @@
+Description,Target,Expression
+sex under the name MWCOG's spec reads,SEX,df.sex
+any household member aged 0 to 5 (as MWCOG annotate_persons_after_hh.csv lines 19 and 21),has_young_children,df.num_young_children > 0
+any household member aged 6 to 12 (as MWCOG annotate_persons_after_hh.csv lines 20 and 22),has_children_6_to_12,df.num_children_6_to_12 > 0

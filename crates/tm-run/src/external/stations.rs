@@ -1,0 +1,720 @@
+//! External stations: where the region's roads cross its outline, joined
+//! into one station per road, with a daily volume from the HPMS count there
+//! or a stated default.
+//!
+//! **Which crossings.** The network builder keeps every car link that
+//! crosses the counties' outline and lists it
+//! (`tm_roadnet::BoundaryCrossing`). A crossing becomes part of a station
+//! when its road is a freeway, expressway, arterial, or collector in
+//! OpenStreetMap terms. Ramps are left out (the mainline beside them is a
+//! station), and so are local roads, which HPMS does not count and which
+//! carry little traffic across a county line; the run counts both.
+//!
+//! **One station per road.** Crossings of one road (same route number, or
+//! same name when there is no route number) within
+//! [`SAME_ROAD_JOIN_M`] of each other are one station: the two carriageways
+//! of a divided highway, or a road that dips out of the county and back.
+//! Freeway or expressway crossings within [`CARRIAGEWAY_JOIN_M`] are one
+//! station whatever their names, and so are unnamed crossings of one class.
+//! The station sits at the mean of its crossing points and connects to the
+//! outer node of each of its links.
+//!
+//! **Volume.** The HPMS count section nearest the station, within
+//! [`COUNT_SEARCH_M`], on the station's road (its matched model link is one
+//! of the station's links, or the link the road continues on inside the
+//! line whatever its name (see [`road_links`]), or has the route number or
+//! name of one of those), sets
+//! the station's daily volume and its single-unit and combination trucks.
+//! A two-way section's AADT counts both directions; a one-way section's
+//! AADT counts one, and is doubled. A station with no count takes the
+//! median AADT, and the median truck shares, of the region's HPMS count
+//! sections of its class outside urban areas (all of the class when fewer
+//! than five are rural), and says so.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use tm_check::traffic::SectionMatch;
+use tm_data::hpms::{HpmsRegion, HpmsSection};
+use tm_roadnet::geom::haversine_m;
+use tm_roadnet::{FacilityClass, LonLat, RoadNetwork};
+
+use super::factors::{CARRIAGEWAY_JOIN_M, COUNT_SEARCH_M, SAME_ROAD_JOIN_M, StationClass};
+
+/// The HPMS count a station's volume comes from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StationCount {
+    #[serde(default)]
+    pub layer: tm_check::traffic::HpmsLayer,
+    pub objectid: i64,
+    pub route_id: String,
+    pub f_system: u8,
+    pub facility_type: u8,
+    pub aadt: i64,
+    pub single_unit: Option<i64>,
+    pub combination: Option<i64>,
+    /// From the station to the section's line, meters.
+    pub distance_m: f64,
+}
+
+/// One external station.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Station {
+    /// Zone ID in the assignment: the zone count plus the station's place.
+    pub id: i64,
+    /// The road: route number, name, or "unnamed" and its class.
+    pub road: String,
+    /// The edge of the region the station is on: north, northeast, ...
+    pub side: String,
+    pub class: StationClass,
+    /// Where the class came from.
+    pub class_from: String,
+    pub location: LonLat,
+    /// The crossing links and their outer nodes.
+    pub links: Vec<i64>,
+    pub nodes: Vec<i64>,
+    /// East and north offsets from the region's center, meters (for the
+    /// angle between two stations).
+    pub offset_m: (f64, f64),
+    pub count: Option<StationCount>,
+    /// Daily vehicles, both directions, and of them single-unit and
+    /// combination trucks.
+    pub aadt: f64,
+    pub single_unit: f64,
+    pub combination: f64,
+    pub volume_source: String,
+    /// The road's route number or name, lowercased, when it has one.
+    #[serde(default)]
+    pub road_key: Option<String>,
+    /// The direction the road leads out of the region at the station: the
+    /// mean of its crossing links' unit vectors from inner to outer node
+    /// (east, north).
+    #[serde(default)]
+    pub heading: (f64, f64),
+}
+
+impl Station {
+    pub fn label(&self) -> String {
+        format!("{} ({} edge)", self.road, self.side)
+    }
+}
+
+/// East and north meters from `c` to `p` (equirectangular, good to well
+/// under a percent across a county).
+pub fn offset_m(c: LonLat, p: LonLat) -> (f64, f64) {
+    const M_PER_DEG: f64 = 111_195.0;
+    let k = libm_cos(c.lat);
+    ((p.lon - c.lon) * M_PER_DEG * k, (p.lat - c.lat) * M_PER_DEG)
+}
+
+/// Cosine of a latitude in degrees through the geometry crate's software
+/// math, so offsets are the same on every operating system.
+fn libm_cos(lat_deg: f64) -> f64 {
+    // haversine of a degree of longitude at this latitude, over a degree at
+    // the equator, is the cosine (to the precision this needs).
+    let a = LonLat {
+        lon: 0.0,
+        lat: lat_deg,
+    };
+    let b = LonLat {
+        lon: 0.01,
+        lat: lat_deg,
+    };
+    let e = LonLat { lon: 0.0, lat: 0.0 };
+    let f = LonLat {
+        lon: 0.01,
+        lat: 0.0,
+    };
+    haversine_m(a, b) / haversine_m(e, f)
+}
+
+/// Compass side from an east and north offset, without trigonometry:
+/// eight sectors split at tan(22.5 degrees) = 0.41421356.
+pub fn side_of(east: f64, north: f64) -> &'static str {
+    const T: f64 = 0.414_213_562_373_095;
+    let (ax, ay) = (east.abs(), north.abs());
+    if ax <= T * ay {
+        if north >= 0.0 { "north" } else { "south" }
+    } else if ay <= T * ax {
+        if east >= 0.0 { "east" } else { "west" }
+    } else {
+        match (north >= 0.0, east >= 0.0) {
+            (true, true) => "northeast",
+            (true, false) => "northwest",
+            (false, true) => "southeast",
+            (false, false) => "southwest",
+        }
+    }
+}
+
+/// Cosine of the angle between two offsets from the center.
+pub fn cos_between(a: (f64, f64), b: (f64, f64)) -> f64 {
+    let na = (a.0 * a.0 + a.1 * a.1).sqrt();
+    let nb = (b.0 * b.0 + b.1 * b.1).sqrt();
+    if na == 0.0 || nb == 0.0 {
+        return 1.0;
+    }
+    (a.0 * b.0 + a.1 * b.1) / (na * nb)
+}
+
+fn road_key(route_ref: &Option<String>, name: &Option<String>) -> Option<String> {
+    route_ref
+        .as_ref()
+        .or(name.as_ref())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+}
+
+/// The station class OpenStreetMap implies for a link.
+fn osm_class(class: FacilityClass, highway: &str) -> Option<StationClass> {
+    match class {
+        FacilityClass::Freeway | FacilityClass::Expressway => Some(StationClass::Freeway),
+        FacilityClass::Arterial => match highway {
+            "trunk" | "primary" => Some(StationClass::PrincipalArterial),
+            _ => Some(StationClass::MinorArterial),
+        },
+        FacilityClass::Collector => Some(StationClass::Collector),
+        _ => None,
+    }
+}
+
+/// What was left out, by OpenStreetMap class: (class, crossings).
+pub type Skipped = BTreeMap<String, usize>;
+
+/// Joins the network's boundary crossings into stations, numbered from
+/// `first_id` in the order of their first crossing link. `center` is the
+/// region's center, for the side and the angle between stations.
+pub fn group_crossings(
+    net: &RoadNetwork,
+    first_id: i64,
+    center: LonLat,
+) -> (Vec<Station>, Skipped) {
+    let mut skipped = Skipped::new();
+    struct Cand {
+        link: i64,
+        node: i64,
+        heading: (f64, f64),
+        point: LonLat,
+        class: StationClass,
+        highway: String,
+        key: Option<String>,
+        label: String,
+    }
+    let mut cands: Vec<Cand> = Vec::new();
+    for c in &net.boundary_crossings {
+        let l = &net.car.links[(c.link_id - 1) as usize];
+        match osm_class(l.class, &l.highway) {
+            Some(class) => cands.push(Cand {
+                link: l.id,
+                node: c.outer_node,
+                heading: {
+                    let (i, o) = (net.car.node(c.inner_node), net.car.node(c.outer_node));
+                    let v = offset_m(
+                        LonLat {
+                            lon: i.lon,
+                            lat: i.lat,
+                        },
+                        LonLat {
+                            lon: o.lon,
+                            lat: o.lat,
+                        },
+                    );
+                    let len = (v.0 * v.0 + v.1 * v.1).sqrt();
+                    if len > 0.0 {
+                        (v.0 / len, v.1 / len)
+                    } else {
+                        (0.0, 0.0)
+                    }
+                },
+                point: c.point,
+                class,
+                highway: l.highway.clone(),
+                key: road_key(&l.route_ref, &l.name),
+                label: l
+                    .route_ref
+                    .clone()
+                    .or(l.name.clone())
+                    .unwrap_or_else(|| format!("unnamed {}", class.label())),
+            }),
+            None => *skipped.entry(l.class.label().to_string()).or_default() += 1,
+        }
+    }
+    // Union-find over candidates in link order.
+    let n = cands.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn root(p: &mut [usize], mut i: usize) -> usize {
+        while p[i] != i {
+            p[i] = p[p[i]];
+            i = p[i];
+        }
+        i
+    }
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let (a, b) = (&cands[i], &cands[j]);
+            let d = haversine_m(a.point, b.point);
+            let join = match (&a.key, &b.key) {
+                (Some(x), Some(y)) if x == y => d <= SAME_ROAD_JOIN_M,
+                (None, None) if a.class == b.class => d <= CARRIAGEWAY_JOIN_M,
+                _ => false,
+            } || (a.class == StationClass::Freeway
+                && b.class == StationClass::Freeway
+                && d <= CARRIAGEWAY_JOIN_M);
+            if join {
+                let (ra, rb) = (root(&mut parent, i), root(&mut parent, j));
+                if ra != rb {
+                    let (lo, hi) = (ra.min(rb), ra.max(rb));
+                    parent[hi] = lo;
+                }
+            }
+        }
+    }
+    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for i in 0..n {
+        let r = root(&mut parent, i);
+        groups.entry(r).or_default().push(i);
+    }
+    let mut out = Vec::new();
+    for (k, (_, members)) in groups.into_iter().enumerate() {
+        let (mut lon, mut lat) = (0.0, 0.0);
+        for &m in &members {
+            lon += cands[m].point.lon;
+            lat += cands[m].point.lat;
+        }
+        let location = LonLat {
+            lon: lon / members.len() as f64,
+            lat: lat / members.len() as f64,
+        };
+        // The highest class among the members, and the first member's road.
+        let best = members
+            .iter()
+            .copied()
+            .min_by(|&x, &y| cands[x].class.cmp(&cands[y].class).then(x.cmp(&y)))
+            .expect("a group has a member");
+        let mut links: Vec<i64> = members.iter().map(|&m| cands[m].link).collect();
+        links.sort_unstable();
+        let mut nodes: Vec<i64> = members.iter().map(|&m| cands[m].node).collect();
+        nodes.sort_unstable();
+        nodes.dedup();
+        let offset = offset_m(center, location);
+        let (mut hx, mut hy) = (0.0, 0.0);
+        for &m in &members {
+            hx += cands[m].heading.0;
+            hy += cands[m].heading.1;
+        }
+        out.push(Station {
+            id: first_id + k as i64,
+            road: cands[best].label.clone(),
+            side: side_of(offset.0, offset.1).to_string(),
+            class: cands[best].class,
+            class_from: format!("OpenStreetMap highway={}", cands[best].highway),
+            location,
+            links,
+            nodes,
+            offset_m: offset,
+            count: None,
+            aadt: 0.0,
+            single_unit: 0.0,
+            combination: 0.0,
+            volume_source: String::new(),
+            road_key: cands[best].key.clone(),
+            heading: (hx, hy),
+        });
+    }
+    (out, skipped)
+}
+
+/// Pairs of stations where one road leaves the region and comes back: from
+/// one station's outer ends, the road (same route number or name) runs
+/// outside the counties, link by link, to the other station's outer end.
+/// Such a road carries no traffic to or from the outside world at either
+/// crossing (any road leading on from its outside stretch would have been a
+/// dead end in the network and pruned), so neither crossing is a station.
+/// A pair `(a, a)` is one station whose own crossings join outside.
+pub fn dips(net: &RoadNetwork, stations: &[Station]) -> Vec<(usize, usize)> {
+    let mut by_node: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
+    for (k, l) in net.car.links.iter().enumerate() {
+        by_node.entry(l.a_node).or_default().push(k);
+        by_node.entry(l.b_node).or_default().push(k);
+    }
+    let crossing: std::collections::BTreeSet<i64> =
+        net.boundary_crossings.iter().map(|c| c.link_id).collect();
+    let reach = |seeds: &[i64], key: &String| {
+        let mut seen: std::collections::BTreeSet<i64> = seeds.iter().copied().collect();
+        let mut stack: Vec<i64> = seeds.to_vec();
+        while let Some(node) = stack.pop() {
+            for &k in by_node.get(&node).map(Vec::as_slice).unwrap_or(&[]) {
+                let l = &net.car.links[k];
+                if l.inside_region
+                    || crossing.contains(&l.id)
+                    || road_key(&l.route_ref, &l.name).as_ref() != Some(key)
+                {
+                    continue;
+                }
+                let next = if l.a_node == node { l.b_node } else { l.a_node };
+                if seen.insert(next) {
+                    stack.push(next);
+                }
+            }
+        }
+        seen
+    };
+    let mut out = Vec::new();
+    for (a, sa) in stations.iter().enumerate() {
+        let Some(key) = &sa.road_key else { continue };
+        // One station whose own crossings join outside (a two-way road that
+        // dips out and back within the joining distance). Divided freeway
+        // carriageways never share a link, so they are not caught here.
+        if sa.class != StationClass::Freeway
+            && sa.nodes.len() > 1
+            && reach(&sa.nodes[..1], key)
+                .iter()
+                .any(|n| sa.nodes[1..].contains(n))
+        {
+            out.push((a, a));
+            continue;
+        }
+        let seen = reach(&sa.nodes, key);
+        for (b, sb) in stations.iter().enumerate().skip(a + 1) {
+            if sb.road_key.as_ref() == Some(key) && sb.nodes.iter().any(|n| seen.contains(n)) {
+                out.push((a, b));
+            }
+        }
+    }
+    out
+}
+
+/// Distance from a point to a polyline, meters (planar, near the point).
+fn distance_to_path(p: LonLat, path: &[LonLat]) -> f64 {
+    let xy = |q: LonLat| offset_m(p, q);
+    let mut best = f64::INFINITY;
+    for w in path.windows(2) {
+        let (a, b) = (xy(w[0]), xy(w[1]));
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let len2 = dx * dx + dy * dy;
+        let t = if len2 > 0.0 {
+            (-(a.0 * dx + a.1 * dy) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let (x, y) = (a.0 + t * dx, a.1 + t * dy);
+        best = best.min((x * x + y * y).sqrt());
+    }
+    if path.len() == 1 {
+        let a = xy(path[0]);
+        best = (a.0 * a.0 + a.1 * a.1).sqrt();
+    }
+    best
+}
+
+/// A default volume and truck shares for a class.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClassDefault {
+    pub class: StationClass,
+    pub aadt: f64,
+    pub single_unit_share: f64,
+    pub combination_share: f64,
+    /// Count sections the median is taken over, and whether they are the
+    /// rural ones.
+    pub sections: usize,
+    pub rural_only: bool,
+}
+
+fn median(mut v: Vec<f64>) -> Option<f64> {
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_by(f64::total_cmp);
+    let n = v.len();
+    Some(if n % 2 == 1 {
+        v[n / 2]
+    } else {
+        0.5 * (v[n / 2 - 1] + v[n / 2])
+    })
+}
+
+/// HPMS marks a rural section with no urban code or the code 99999.
+fn is_rural(s: &HpmsSection) -> bool {
+    s.urban_id.is_none_or(|u| u == 99_999)
+}
+
+/// Median AADT and truck shares of the region's HPMS count sections of a
+/// class (see the module notes).
+pub fn class_default(hpms: &HpmsRegion, class: StationClass) -> Option<ClassDefault> {
+    let of_class: Vec<&HpmsSection> = hpms
+        .states
+        .iter()
+        .flat_map(|s| s.counted())
+        .filter(|s| {
+            s.facility_type != Some(4)
+                && s.aadt.is_some_and(|a| a > 0)
+                && s.f_system.is_some_and(|f| class.f_systems().contains(&f))
+        })
+        .collect();
+    let rural: Vec<&HpmsSection> = of_class.iter().copied().filter(|s| is_rural(s)).collect();
+    let (use_, rural_only) = if rural.len() >= 5 {
+        (rural, true)
+    } else {
+        (of_class, false)
+    };
+    let aadt = |s: &HpmsSection| {
+        let a = s.aadt.unwrap_or(0) as f64;
+        if s.facility_type == Some(1) {
+            2.0 * a
+        } else {
+            a
+        }
+    };
+    let a = median(use_.iter().map(|s| aadt(s)).collect())?;
+    let trucked: Vec<&&HpmsSection> = use_
+        .iter()
+        .filter(|s| s.aadt_single_unit.is_some() && s.aadt_combination.is_some())
+        .collect();
+    let su = median(
+        trucked
+            .iter()
+            .map(|s| s.aadt_single_unit.unwrap_or(0) as f64 / s.aadt.unwrap_or(1).max(1) as f64)
+            .collect(),
+    )
+    .unwrap_or(0.0);
+    let cu = median(
+        trucked
+            .iter()
+            .map(|s| s.aadt_combination.unwrap_or(0) as f64 / s.aadt.unwrap_or(1).max(1) as f64)
+            .collect(),
+    )
+    .unwrap_or(0.0);
+    Some(ClassDefault {
+        class,
+        aadt: a,
+        single_unit_share: su,
+        combination_share: cu,
+        sections: use_.len(),
+        rural_only,
+    })
+}
+
+/// The links that are a station's road for finding its count: its crossing
+/// links and, at each crossing's inside end, the link the road continues
+/// on. A road often changes its name or number at a state or town line (RI
+/// 101 becomes CT 101, High Street becomes Gore Road), so the continuation
+/// is found by the network, not by the name: the one link at the inside end
+/// of a class that stations take (freeway, expressway, arterial, or
+/// collector), other than the station's own links. Where two or more such
+/// links meet the crossing there, none is taken (a junction at the line),
+/// and the station keeps to its own road's name. `at_node` lists the links
+/// at each node.
+pub fn road_links(st: &Station, net: &RoadNetwork, at_node: &BTreeMap<i64, Vec<i64>>) -> Vec<i64> {
+    let mut out = st.links.clone();
+    for c in net
+        .boundary_crossings
+        .iter()
+        .filter(|c| st.links.contains(&c.link_id))
+    {
+        let next: Vec<i64> = at_node
+            .get(&c.inner_node)
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
+            .iter()
+            .copied()
+            .filter(|&id| !st.links.contains(&id))
+            .filter(|&id| {
+                let l = &net.car.links[(id - 1) as usize];
+                osm_class(l.class, &l.highway).is_some()
+            })
+            .collect();
+        if let [one] = next.as_slice()
+            && !out.contains(one)
+        {
+            out.push(*one);
+        }
+    }
+    out
+}
+
+/// Sets each station's count, class, and volume from HPMS (see the module
+/// notes). `matches` are the HPMS sections matched to the network.
+pub fn size_stations(
+    stations: &mut [Station],
+    net: &RoadNetwork,
+    matches: &[SectionMatch],
+    hpms: &HpmsRegion,
+) -> Vec<ClassDefault> {
+    let sections: BTreeMap<_, &HpmsSection> = hpms
+        .states
+        .iter()
+        .flat_map(|state| {
+            let layer = tm_check::traffic::HpmsLayer::from(state);
+            state
+                .sections
+                .iter()
+                .map(move |s| ((layer.clone(), s.objectid), s))
+        })
+        .collect();
+    let link_key = |id: i64| {
+        let l = &net.car.links[(id - 1) as usize];
+        road_key(&l.route_ref, &l.name)
+    };
+    let defaults: Vec<ClassDefault> = [
+        StationClass::Freeway,
+        StationClass::PrincipalArterial,
+        StationClass::MinorArterial,
+        StationClass::Collector,
+    ]
+    .into_iter()
+    .filter_map(|c| class_default(hpms, c))
+    .collect();
+    let mut at_node: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+    for l in &net.car.links {
+        at_node.entry(l.a_node).or_default().push(l.id);
+        at_node.entry(l.b_node).or_default().push(l.id);
+    }
+    for st in stations.iter_mut() {
+        let road = road_links(st, net, &at_node);
+        let keys: Vec<Option<String>> = road.iter().map(|&l| link_key(l)).collect();
+        let mut best: Option<(f64, &SectionMatch)> = None;
+        for m in matches {
+            let Some(ml) = m.main_link else { continue };
+            if m.facility_type == 4 || m.aadt <= 0 {
+                continue;
+            }
+            let same_road = road.contains(&ml)
+                || link_key(ml).is_some_and(|k| keys.iter().any(|x| x.as_ref() == Some(&k)));
+            if !same_road {
+                continue;
+            }
+            let Some(sec) = sections.get(&(m.layer.clone(), m.objectid)) else {
+                continue;
+            };
+            let d = sec
+                .paths
+                .iter()
+                .map(|p| distance_to_path(st.location, p))
+                .fold(f64::INFINITY, f64::min);
+            if d > COUNT_SEARCH_M {
+                continue;
+            }
+            if best.is_none_or(|(bd, bm)| d < bd || (d == bd && m.objectid < bm.objectid)) {
+                best = Some((d, m));
+            }
+        }
+        if let Some((d, m)) = best {
+            let sec = sections[&(m.layer.clone(), m.objectid)];
+            let factor = if m.facility_type == 1 { 2.0 } else { 1.0 };
+            st.count = Some(StationCount {
+                layer: m.layer.clone(),
+                objectid: m.objectid,
+                route_id: m.route_id.clone(),
+                f_system: m.f_system,
+                facility_type: m.facility_type,
+                aadt: m.aadt,
+                single_unit: sec.aadt_single_unit,
+                combination: sec.aadt_combination,
+                distance_m: d,
+            });
+            if let Some(c) = StationClass::from_f_system(m.f_system) {
+                st.class = c;
+                st.class_from = format!("HPMS functional system {}", m.f_system);
+            }
+            st.aadt = factor * m.aadt as f64;
+            let dflt = defaults.iter().find(|x| x.class == st.class);
+            match (sec.aadt_single_unit, sec.aadt_combination) {
+                (Some(su), Some(cu)) => {
+                    st.single_unit = factor * su as f64;
+                    st.combination = factor * cu as f64;
+                }
+                _ => {
+                    st.single_unit = st.aadt * dflt.map_or(0.0, |x| x.single_unit_share);
+                    st.combination = st.aadt * dflt.map_or(0.0, |x| x.combination_share);
+                }
+            }
+            st.volume_source = format!(
+                "HPMS count section {} (route {}, AADT {}{}), {:.0} m from the crossing{}",
+                m.objectid,
+                m.route_id,
+                m.aadt,
+                if factor > 1.0 {
+                    ", one direction, doubled"
+                } else {
+                    ""
+                },
+                d,
+                if sec.aadt_single_unit.is_some() && sec.aadt_combination.is_some() {
+                    "; trucks as HPMS reports them"
+                } else {
+                    "; no truck count there, so the class's median truck shares"
+                }
+            );
+        } else if let Some(x) = defaults.iter().find(|x| x.class == st.class) {
+            st.aadt = x.aadt;
+            st.single_unit = x.aadt * x.single_unit_share;
+            st.combination = x.aadt * x.combination_share;
+            st.volume_source = format!(
+                "no HPMS count within {COUNT_SEARCH_M:.0} m on this road: the median of {} {}HPMS count sections of the class in the region",
+                x.sections,
+                if x.rural_only { "rural " } else { "" }
+            );
+        } else {
+            st.aadt = 0.0;
+            st.volume_source =
+                "no HPMS count on this road and none of its class in the region: no volume".into();
+        }
+    }
+    defaults
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sides_split_the_compass_into_eight() {
+        assert_eq!(side_of(0.0, 10.0), "north");
+        assert_eq!(side_of(10.0, 1.0), "east");
+        assert_eq!(side_of(-10.0, -10.0), "southwest");
+        assert_eq!(side_of(3.0, -10.0), "south");
+        assert_eq!(side_of(5.0, 10.0), "northeast");
+        assert!((cos_between((1.0, 0.0), (0.0, 2.0))).abs() < 1e-15);
+        assert!((cos_between((1.0, 1.0), (2.0, 2.0)) - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn offsets_are_meters() {
+        let c = LonLat {
+            lon: -73.0,
+            lat: 44.5,
+        };
+        let p = LonLat {
+            lon: -73.0,
+            lat: 44.51,
+        };
+        let (e, n) = offset_m(c, p);
+        assert!(e.abs() < 1e-9);
+        assert!((n - 1111.95).abs() < 0.01, "{n}");
+        let q = LonLat {
+            lon: -72.99,
+            lat: 44.5,
+        };
+        let (e, _) = offset_m(c, q);
+        // 0.01 degree of longitude at 44.5 degrees north: 1111.95 * cos.
+        assert!((e - 1111.95 * 0.713_250_449).abs() < 0.05, "{e}");
+        let path = [
+            LonLat {
+                lon: -73.01,
+                lat: 44.51,
+            },
+            LonLat {
+                lon: -72.99,
+                lat: 44.51,
+            },
+        ];
+        assert!((distance_to_path(c, &path) - 1111.95).abs() < 0.01);
+    }
+
+    #[test]
+    fn medians() {
+        assert_eq!(median(vec![3.0, 1.0, 2.0]), Some(2.0));
+        assert_eq!(median(vec![4.0, 1.0, 2.0, 3.0]), Some(2.5));
+        assert_eq!(median(vec![]), None);
+    }
+}

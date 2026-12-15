@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# The desktop shell keeps its own workspace until the installer pipeline is integrated.
+exclude = ["apps"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+csv = "1.4"
+libm = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+tm-core = { path = "crates/tm-core" }
+tm-parity = { path = "crates/tm-parity" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+# Indexed loops are kept where they mirror the source kernels line for line.
+needless_range_loop = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+# Parity tests run long numerical loops; optimize test builds of our own crates.
+[profile.test]
+opt-level = 2

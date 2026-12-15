@@ -1,0 +1,195 @@
+# Checks every push and pull request on a Windows runner.
+#
+#   engine:  rustfmt, clippy, and `cargo test --workspace` for the root
+#            workspace, with the reference fixtures the parity tests need.
+#   desktop: the Tauri desktop shell in apps/desktop (its own Cargo workspace):
+#            type check, rustfmt, clippy, unit tests, a release build of the
+#            app binary, and its --self-test.
+#
+# Third-party actions are pinned to full commit SHAs; the comment after each
+# SHA is the release tag it was resolved from.
+
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
+    inputs:
+      rebuild:
+        description: Regenerate all source-tool outputs for a release
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_BUILD_JOBS: 2
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  RUST_TEST_THREADS: 2
+  RAYON_NUM_THREADS: 3
+
+jobs:
+  engine:
+    name: Engine (fmt, clippy, tests)
+    runs-on: windows-latest
+    timeout-minutes: 355
+    env:
+      PYTHONUTF8: '1'
+      NUMBA_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      NUMEXPR_NUM_THREADS: '1'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain from rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain
+
+      - name: Cache Cargo downloads and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/debug
+          key: cargo-engine-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: cargo-engine-${{ runner.os }}-
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # Reference fixtures: the parity tests fail, not skip, without them.
+      # Rebuild when a reference builder, pack, or build sequence changes.
+      - name: Restore reference fixtures
+        if: inputs.rebuild != true
+        id: fixtures
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            fixtures
+            reference/upstream
+            !reference/upstream/activitysim/.venv
+          key: reference-fixtures-${{ runner.os }}-${{ hashFiles('reference/**', 'packs/**', 'scripts/verify-parity.ps1') }}
+
+      - name: Set up Python for reference/setup.py
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+
+      - name: Install uv
+        if: steps.fixtures.outputs.cache-hit != 'true'
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: '0.13.5'
+          enable-cache: false
+
+      - name: Build the reference environments and check dependency versions
+        if: steps.fixtures.outputs.cache-hit != 'true'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python reference/setup.py
+          git diff --exit-code -- reference/locks
+
+      - name: Test and verify a fresh parity ledger
+        run: |
+          $buildFixtures = '${{ steps.fixtures.outputs.cache-hit }}' -ne 'true'
+          $env:CARGO_TARGET_DIR = Join-Path $PWD 'target'
+          ./scripts/verify-parity.ps1 -BuildFixtures:$buildFixtures -Jobs 2 -CheckEmbedded
+
+  desktop:
+    name: Desktop app (build check)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: apps/desktop
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain from rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Set up pnpm (version from apps/desktop/package.json)
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: apps/desktop/package.json
+          cache: true
+          cache_dependency_path: apps/desktop/pnpm-lock.yaml
+
+      - name: Cache Cargo downloads and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            apps/desktop/src-tauri/target
+          key: cargo-desktop-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'apps/desktop/src-tauri/Cargo.lock') }}
+          restore-keys: cargo-desktop-${{ runner.os }}-
+
+      - name: Install front-end dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type check and build the front end
+        run: pnpm build
+
+      - name: Test result diagnostics and bundled notices
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo fetch --locked --manifest-path src-tauri/Cargo.toml
+          node --test "scripts/*.test.mjs"
+          node scripts/third-party-notices.mjs --check
+          node scripts/rust-notices.mjs --check --require-complete
+
+      - name: Check Rust formatting
+        working-directory: apps/desktop/src-tauri
+        run: cargo fmt --check
+
+      - name: Clippy
+        working-directory: apps/desktop/src-tauri
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Unit tests
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --locked
+
+      - name: Release build of the app binary (no installers)
+        run: ./scripts/build-release.ps1 -NoBundle
+
+      - name: Self-test the app binary
+        run: ./scripts/self-test.ps1 -Exe src-tauri/target/release/travel-model.exe

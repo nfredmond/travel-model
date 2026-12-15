@@ -1,0 +1,625 @@
+{
+  "name": "mtc-tm1",
+  "title": "MTC Travel Model One, as shipped in ActivitySim prototype_mtc",
+  "status": "uncalibrated for this run",
+  "source": {
+    "repository": "https://github.com/ActivitySim/activitysim",
+    "tag": "v1.6.0",
+    "commit": "8ca6741c83e44e70fbfe718cb91066dece989805",
+    "path": "activitysim/examples/prototype_mtc/configs",
+    "excluded": [
+      "legacy-1.1.3/ (four files: logging.yaml, network_los.yaml, settings.yaml, trip_destination_annotate_trips_preprocessor.csv). No settings file or model step refers to this folder; only upstream's sharrow contrast workflow files under activitysim/workflows/ glob it."
+    ],
+    "modified": false
+  },
+  "license": {
+    "spdx": "BSD-3-Clause",
+    "holder": "Zephyr Foundation",
+    "file": "LICENSE.txt"
+  },
+  "coefficients_origin": "Metropolitan Transportation Commission (MTC) Travel Model One, as configured in ActivitySim's prototype_mtc example",
+  "estimation_survey": "[VERIFY: household travel survey and survey year from which the Travel Model One coefficients were estimated]",
+  "region": "San Francisco Bay Area, nine counties (county codes 1 to 9 in auto_ownership.yaml and free_parking.yaml: San Francisco, San Mateo, Santa Clara, Alameda, Contra Costa, Solano, Napa, Sonoma, Marin)",
+  "dollar_year": 2000,
+  "zone_system": {
+    "id": 1,
+    "description": "One zone system: travel analysis zones only (network_los.yaml, zone_system: 1)"
+  },
+  "time_periods": [
+    { "label": "EA", "bins": ["(0, 3]", "(3, 5]"] },
+    { "label": "AM", "bins": ["(5, 9]"] },
+    { "label": "MD", "bins": ["(9, 14]"] },
+    { "label": "PM", "bins": ["(14, 18]"] },
+    { "label": "EV", "bins": ["(18, 24]"] }
+  ],
+  "known_limits": [
+    "The base example omits work from home. Regional runs add the MWCOG step and use the local American Community Survey share when available.",
+    "Bay Area county constants in auto ownership and free parking are keyed to county_id codes 1 to 9. A zone with a county code outside 1 to 9 receives none of them.",
+    "The app borrows coefficients from the Bay Area example. No region has a locally calibrated model in this app.",
+    "The base model uses year-2000 dollars. Household income groups break at $30,000, $60,000 and $100,000. Parking costs use cents per hour. Some optional models use other price years.",
+    "Transit skims are expected as minutes times 100 (TRANSIT_SCALE_FACTOR: 100 in constants.yaml)."
+  ],
+  "notes": [
+    "MTC documents household income in year-2000 dollars (HINC). https://github.com/BayAreaMetro/modeling-website/wiki/PopSynHousehold",
+    "MTC gives income thresholds in year-2000 dollars and hourly parking rates in year-2000 cents (PRKCST and OPRKCST). https://github.com/BayAreaMetro/modeling-website/wiki/TazData",
+    "MTC gives mean values of time in year-2000 dollars per hour. https://github.com/BayAreaMetro/modeling-website/wiki/PropertiesFile",
+    "The app team checked these MTC definitions on December 12, 2026. They describe the base model. The survey year for the full coefficient set remains unverified.",
+    "Base year of the example land use, population, and skims: [VERIFY: base year of the prototype_mtc example data]",
+    "Time period bins are right-closed hours from network_los.yaml, periods [0, 3, 5, 9, 14, 18, 24]. Through ActivitySim's scalar lookup, hour 0 (and 24) falls in EV; through its Series lookup, hour 0 has no period.",
+    "The example data (25 zones, 5,000 households) are not part of the pack."
+  ],
+  "options": [
+    {
+      "name": "work_from_home",
+      "title": "Work from home, from ActivitySim's prototype_mwcog example",
+      "path": "options/work_from_home",
+      "default_on": false,
+      "adds_steps": [
+        "work_from_home"
+      ],
+      "source": {
+        "repository": "https://github.com/ActivitySim/activitysim",
+        "tag": "v1.6.0",
+        "commit": "8ca6741c83e44e70fbfe718cb91066dece989805",
+        "path": "activitysim/examples/prototype_mwcog/configs, production_semcog/configs, prototype_mtc/configs",
+        "excluded": [],
+        "modified": true
+      },
+      "license": {
+        "spdx": "BSD-3-Clause",
+        "holder": "Zephyr Foundation",
+        "file": "options/work_from_home/LICENSE.txt"
+      },
+      "files": [
+        {
+          "file": "settings.yaml",
+          "upstream": "activitysim/examples/prototype_mtc/configs/settings.yaml",
+          "change": "new file: prototype_mtc's model list with work_from_home inserted after workplace_location, as prototype_mwcog and production_semcog place it; inherit_settings: True takes every other setting from the pack"
+        },
+        {
+          "file": "work_from_home.yaml",
+          "upstream": "activitysim/examples/prototype_mwcog/configs/work_from_home.yaml",
+          "change": "preprocessor is a list: work_from_home_annotate_persons_sex first, then MWCOG's preprocessor; WORK_FROM_HOME_CHOOSER_FILTER: is_worker added; comments rewritten"
+        },
+        {
+          "file": "work_from_home.csv",
+          "upstream": "activitysim/examples/prototype_mwcog/configs/work_from_home.csv",
+          "change": "none"
+        },
+        {
+          "file": "work_from_home_coeffs.csv",
+          "upstream": "activitysim/examples/prototype_mwcog/configs/work_from_home_coeffs.csv",
+          "change": "none"
+        },
+        {
+          "file": "work_from_home_annotate_persons_preprocessor.csv",
+          "upstream": "activitysim/examples/prototype_mwcog/configs/work_from_home_annotate_persons_preprocessor.csv",
+          "change": "none"
+        },
+        {
+          "file": "work_from_home_annotate_persons_sex.csv",
+          "upstream": null,
+          "change": "new file: SEX = df.sex, because MWCOG's files read SEX and prototype_mtc persons carry sex"
+        },
+        {
+          "file": "cdap_indiv_and_hhsize1.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/cdap_indiv_and_hhsize1.csv",
+          "change": "trailing blank line removed; lines 65 and 66 of activitysim/examples/prototype_mwcog/configs/cdap_indiv_and_hhsize1.csv appended (utility -999 for the mandatory pattern of full- and part-time workers who work from home)"
+        },
+        {
+          "file": "cdap_fixed_relative_proportions.csv",
+          "upstream": "activitysim/examples/production_semcog/configs/cdap_fixed_relative_proportions.csv",
+          "change": "none"
+        }
+      ],
+      "notes": [
+        "The coefficients ship with the same values in ActivitySim's prototype_mwcog and production_semcog examples. Upstream does not document the survey they were estimated from: [VERIFY: survey, region, and year behind the work-from-home coefficients]. They are uncalibrated for any region this pack runs.",
+        "A run sets the share of workers at home with WORK_FROM_HOME_TARGET_PERCENT, WORK_FROM_HOME_TARGET_PERCENT_TOLERANCE, WORK_FROM_HOME_ITERATIONS, and WORK_FROM_HOME_COEFFICIENT_CONSTANT: coef_work_from_home_constant in an override work_from_home.yaml with inherit_settings: True.",
+        "ActivitySim 1.6.0 types WORK_FROM_HOME_COEFFICIENT_CONSTANT as a number and so rejects the coefficient name its loop looks up (abm/models/work_from_home.py:42, :168-179). The engine reads it as a name. The reference runs that prove the loop change only that type (reference/activitysim/run_activitysim_wfh.py).",
+        "A worker at home gets workplace_zone_id -1, so free parking and work tours skip them. CDAP gives full- and part-time workers at home no mandatory pattern. University students and driving-age children who work and stay home keep school tours; MTC's mandatory tour frequency already makes work tours unavailable without a workplace."
+      ]
+    },
+    {
+      "name": "telecommute_frequency",
+      "title": "Telecommute frequency, from ActivitySim's prototype_mwcog example",
+      "path": "options/telecommute_frequency",
+      "default_on": false,
+      "adds_steps": [
+        "telecommute_frequency"
+      ],
+      "source": {
+        "repository": "https://github.com/ActivitySim/activitysim",
+        "tag": "v1.6.0",
+        "commit": "8ca6741c83e44e70fbfe718cb91066dece989805",
+        "path": "activitysim/examples/prototype_mwcog/configs, prototype_mtc/configs",
+        "excluded": [
+          "MWCOG's commented-out occupation rows in telecommute_frequency.csv stay commented out: prototype_mtc persons have no occupation column, and MWCOG does not run them either.",
+          "production_semcog's telecommute files: same coefficients except its calibration constants, but its spec reads naics_category, which prototype_mtc persons lack, and it adds rows to CDAP only."
+        ],
+        "modified": true
+      },
+      "license": {
+        "spdx": "BSD-3-Clause",
+        "holder": "Zephyr Foundation",
+        "file": "options/telecommute_frequency/LICENSE.txt"
+      },
+      "files": [
+        {
+          "file": "settings.yaml",
+          "upstream": "activitysim/examples/prototype_mtc/configs/settings.yaml",
+          "change": "new file: prototype_mtc's model list with telecommute_frequency inserted after free_parking, as prototype_mwcog and production_semcog place it; inherit_settings: True takes every other setting from the pack"
+        },
+        {
+          "file": "telecommute_frequency.yaml",
+          "upstream": "activitysim/examples/prototype_mwcog/configs/telecommute_frequency.yaml",
+          "change": "preprocessor added (telecommute_frequency_annotate_persons_preprocessor); comments rewritten; SPEC, COEFFICIENTS, and LOGIT_TYPE unchanged"
+        },
+        {
+          "file": "telecommute_frequency.csv",
+          "upstream": "activitysim/examples/prototype_mwcog/configs/telecommute_frequency.csv",
+          "change": "none"
+        },
+        {
+          "file": "telecommute_frequency_coeffs.csv",
+          "upstream": "activitysim/examples/prototype_mwcog/configs/telecommute_frequency_coeffs.csv",
+          "change": "none"
+        },
+        {
+          "file": "telecommute_frequency_annotate_persons_preprocessor.csv",
+          "upstream": null,
+          "change": "new file: SEX = df.sex, has_young_children = df.num_young_children > 0, has_children_6_to_12 = df.num_children_6_to_12 > 0, the three columns MWCOG's spec reads that prototype_mtc persons lack (MWCOG defines the last two in annotate_persons_after_hh.csv lines 19 to 22)"
+        },
+        {
+          "file": "annotate_households.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/annotate_households.csv",
+          "change": "line 26 of activitysim/examples/prototype_mwcog/configs/annotate_households.csv appended (num_children_6_to_12, persons aged 6 to 12 in the household); it adds a column and no random draw"
+        },
+        {
+          "file": "cdap_indiv_and_hhsize1.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/cdap_indiv_and_hhsize1.csv",
+          "change": "trailing blank line removed; lines 61 to 63 of activitysim/examples/prototype_mwcog/configs/cdap_indiv_and_hhsize1.csv appended (utility for the non-mandatory and home patterns of workers who telecommute 1, 2 to 3, or 4 days a week)"
+        },
+        {
+          "file": "non_mandatory_tour_frequency.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/non_mandatory_tour_frequency.csv",
+          "change": "newline added at the end; lines 218 to 223 of activitysim/examples/prototype_mwcog/configs/non_mandatory_tour_frequency.csv appended (telecommute frequency by one or two-plus non-mandatory tours, for full-time and part-time workers and university students)"
+        },
+        {
+          "file": "non_mandatory_tour_frequency_coefficients_PTYPE_FULL.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/non_mandatory_tour_frequency_coefficients_PTYPE_FULL.csv",
+          "change": "newline added at the end; lines 218 to 223 of activitysim/examples/prototype_mwcog/configs/non_mandatory_tour_frequency_coeffs_PTYPE_FULL.csv appended (the six coef_tc_ coefficients)"
+        },
+        {
+          "file": "non_mandatory_tour_frequency_coefficients_PTYPE_PART.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/non_mandatory_tour_frequency_coefficients_PTYPE_PART.csv",
+          "change": "newline added at the end; lines 218 to 223 of activitysim/examples/prototype_mwcog/configs/non_mandatory_tour_frequency_coeffs_PTYPE_PART.csv appended (the six coef_tc_ coefficients)"
+        },
+        {
+          "file": "non_mandatory_tour_frequency_coefficients_PTYPE_UNIVERSITY.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/non_mandatory_tour_frequency_coefficients_PTYPE_UNIVERSITY.csv",
+          "change": "newline added at the end; lines 218 to 223 of activitysim/examples/prototype_mwcog/configs/non_mandatory_tour_frequency_coeffs_PTYPE_UNIVERSITY.csv appended (the six coef_tc_ coefficients)"
+        },
+        {
+          "file": "stop_frequency_eatout.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/stop_frequency_eatout.csv",
+          "change": "lines 54 to 56 of activitysim/examples/prototype_mwcog/configs/stop_frequency_eatout.csv appended, each with an empty Description field inserted after the label. MWCOG's rows lack that field, so their expression sits in Description and their Expression is empty, and ActivitySim 1.6.0 drops them (core/simulate.py:179); restored, each coefficient coef_telecommute*_k falls on alternative k, as its value by total stops shows"
+        },
+        {
+          "file": "stop_frequency_coefficients_eatout.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/stop_frequency_coefficients_eatout.csv",
+          "change": "lines 49 to 93 of activitysim/examples/prototype_mwcog/configs/stop_frequency_coefficients_eatout.csv appended (the 45 coef_telecommute coefficients)"
+        },
+        {
+          "file": "stop_frequency_escort.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/stop_frequency_escort.csv",
+          "change": "lines 48 to 50 of activitysim/examples/prototype_mwcog/configs/stop_frequency_escort.csv appended, each with an empty Description field inserted after the label. MWCOG's rows lack that field, so their expression sits in Description and their Expression is empty, and ActivitySim 1.6.0 drops them (core/simulate.py:179); restored, each coefficient coef_telecommute*_k falls on alternative k, as its value by total stops shows"
+        },
+        {
+          "file": "stop_frequency_coefficients_escort.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/stop_frequency_coefficients_escort.csv",
+          "change": "lines 44 to 88 of activitysim/examples/prototype_mwcog/configs/stop_frequency_coefficients_escort.csv appended (the 45 coef_telecommute coefficients)"
+        },
+        {
+          "file": "stop_frequency_othdiscr.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/stop_frequency_othdiscr.csv",
+          "change": "lines 50 to 52 of activitysim/examples/prototype_mwcog/configs/stop_frequency_othdiscr.csv appended, each with an empty Description field inserted after the label. MWCOG's rows lack that field, so their expression sits in Description and their Expression is empty, and ActivitySim 1.6.0 drops them (core/simulate.py:179); restored, each coefficient coef_telecommute*_k falls on alternative k, as its value by total stops shows"
+        },
+        {
+          "file": "stop_frequency_coefficients_othdiscr.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/stop_frequency_coefficients_othdiscr.csv",
+          "change": "lines 46 to 90 of activitysim/examples/prototype_mwcog/configs/stop_frequency_coefficients_othdiscr.csv appended (the 45 coef_telecommute coefficients)"
+        },
+        {
+          "file": "stop_frequency_othmaint.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/stop_frequency_othmaint.csv",
+          "change": "lines 51 to 53 of activitysim/examples/prototype_mwcog/configs/stop_frequency_othmaint.csv appended, each with an empty Description field inserted after the label. MWCOG's rows lack that field, so their expression sits in Description and their Expression is empty, and ActivitySim 1.6.0 drops them (core/simulate.py:179); restored, each coefficient coef_telecommute*_k falls on alternative k, as its value by total stops shows"
+        },
+        {
+          "file": "stop_frequency_coefficients_othmaint.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/stop_frequency_coefficients_othmaint.csv",
+          "change": "lines 54 to 98 of activitysim/examples/prototype_mwcog/configs/stop_frequency_coefficients_othmaint.csv appended (the 45 coef_telecommute coefficients)"
+        },
+        {
+          "file": "stop_frequency_shopping.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/stop_frequency_shopping.csv",
+          "change": "lines 51 to 53 of activitysim/examples/prototype_mwcog/configs/stop_frequency_shopping.csv appended, each with an empty Description field inserted after the label. MWCOG's rows lack that field, so their expression sits in Description and their Expression is empty, and ActivitySim 1.6.0 drops them (core/simulate.py:179); restored, each coefficient coef_telecommute*_k falls on alternative k, as its value by total stops shows"
+        },
+        {
+          "file": "stop_frequency_coefficients_shopping.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/stop_frequency_coefficients_shopping.csv",
+          "change": "lines 49 to 93 of activitysim/examples/prototype_mwcog/configs/stop_frequency_coefficients_shopping.csv appended (the 45 coef_telecommute coefficients)"
+        },
+        {
+          "file": "stop_frequency_social.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/stop_frequency_social.csv",
+          "change": "lines 54 to 56 of activitysim/examples/prototype_mwcog/configs/stop_frequency_social.csv appended, each with an empty Description field inserted after the label. MWCOG's rows lack that field, so their expression sits in Description and their Expression is empty, and ActivitySim 1.6.0 drops them (core/simulate.py:179); restored, each coefficient coef_telecommute*_k falls on alternative k, as its value by total stops shows"
+        },
+        {
+          "file": "stop_frequency_coefficients_social.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/stop_frequency_coefficients_social.csv",
+          "change": "lines 49 to 93 of activitysim/examples/prototype_mwcog/configs/stop_frequency_coefficients_social.csv appended (the 45 coef_telecommute coefficients)"
+        }
+      ],
+      "combined": [
+        {
+          "with": [
+            "work_from_home"
+          ],
+          "path": "options/telecommute_frequency/with_work_from_home",
+          "files": [
+            {
+              "file": "settings.yaml",
+              "upstream": "activitysim/examples/prototype_mtc/configs/settings.yaml",
+              "change": "new file: prototype_mtc's model list with work_from_home after workplace_location and telecommute_frequency after free_parking, the order of prototype_mwcog and production_semcog; inherit_settings: True takes every other setting from the pack"
+            },
+            {
+              "file": "cdap_indiv_and_hhsize1.csv",
+              "upstream": "activitysim/examples/prototype_mtc/configs/cdap_indiv_and_hhsize1.csv",
+              "change": "trailing blank line removed; lines 61 to 63 and 65 to 66 of activitysim/examples/prototype_mwcog/configs/cdap_indiv_and_hhsize1.csv appended (the telecommute rows of this option and the work-from-home rows of options/work_from_home, in MWCOG's order)"
+            }
+          ]
+        }
+      ],
+      "notes": [
+        "The coefficients ship with ActivitySim's prototype_mwcog and production_semcog examples. Upstream does not document the survey they were estimated from: [VERIFY: survey, region, and year behind the telecommute frequency coefficients]. They are uncalibrated for any region this pack runs.",
+        "The income terms break at 60, 100, and 150 thousand dollars, and the pack's incomes are in year-2000 dollars. The dollar year MWCOG estimated them in is not stated; its example population is for 2018: [VERIFY: dollar year of MWCOG's income terms].",
+        "Only workers with a workplace choose. A worker the work-from-home option keeps at home has workplace_zone_id -1 and gets telecommute_frequency \"\", as does every non-worker.",
+        "With options/work_from_home also on, search options/telecommute_frequency/with_work_from_home first: both options change settings.yaml and cdap_indiv_and_hhsize1.csv, and that folder holds both changes. Pack::option_dirs returns the folders in order and refuses the pair without it.",
+        "MWCOG's stop frequency rows for telecommuters never take effect in ActivitySim 1.6.0, because the rows lack their Description field and the spec reader drops a row with an empty Expression (core/simulate.py:179). This option restores the field, so telecommuters' stops respond here and do not in MWCOG's own runs."
+      ]
+    },
+    {
+      "name": "vehicles",
+      "title": "Vehicle type choice and vehicle allocation, from ActivitySim's prototype_mtc_extended example",
+      "path": "options/vehicles",
+      "default_on": false,
+      "adds_steps": [
+        "vehicle_type_choice",
+        "vehicle_allocation"
+      ],
+      "source": {
+        "repository": "https://github.com/ActivitySim/activitysim",
+        "tag": "v1.6.0",
+        "commit": "8ca6741c83e44e70fbfe718cb91066dece989805",
+        "path": "activitysim/examples/prototype_mtc_extended/configs, prototype_mtc/configs",
+        "excluded": [
+          "prototype_mtc_extended's option 2 vehicle type files (vehicle_type_choice_op2.csv, vehicle_type_choice_op2_coefficients.csv, vehicle_type_choice_op2_fuel_type_probs.csv): its own settings file comments them out, and the engine refuses PROBS_SPEC.",
+          "prototype_mtc_extended's other changes to the mode choice files (school escorting rows, TRANSIT_SCALE_FACTOR written as 100, tour mode indicators read from i_tour_mode): they belong to models this option does not add."
+        ],
+        "modified": true
+      },
+      "license": {
+        "spdx": "BSD-3-Clause",
+        "holder": "Zephyr Foundation",
+        "file": "options/vehicles/LICENSE.txt"
+      },
+      "files": [
+        {
+          "file": "settings.yaml",
+          "upstream": "activitysim/examples/prototype_mtc/configs/settings.yaml",
+          "change": "new file: prototype_mtc's model list with vehicle_type_choice after auto_ownership_simulate and vehicle_allocation after non_mandatory_tour_scheduling, where prototype_mtc_extended runs them; inherit_settings: True takes every other setting from the pack"
+        },
+        {
+          "file": "vehicle_type_choice.yaml",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/vehicle_type_choice.yaml",
+          "change": "none"
+        },
+        {
+          "file": "vehicle_type_choice_op4.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/vehicle_type_choice_op4.csv",
+          "change": "none"
+        },
+        {
+          "file": "vehicle_type_choice_op4_coefficients.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/vehicle_type_choice_op4_coefficients.csv",
+          "change": "none"
+        },
+        {
+          "file": "vehicle_type_choice_annotate_choosers_preprocessor.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/vehicle_type_choice_annotate_choosers_preprocessor.csv",
+          "change": "none"
+        },
+        {
+          "file": "vehicle_type_data.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/vehicle_type_data.csv",
+          "change": "none"
+        },
+        {
+          "file": "vehicle_allocation.yaml",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/vehicle_allocation.yaml",
+          "change": "none"
+        },
+        {
+          "file": "vehicle_allocation.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/vehicle_allocation.csv",
+          "change": "none"
+        },
+        {
+          "file": "vehicle_allocation_coefficients.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/vehicle_allocation_coefficients.csv",
+          "change": "none"
+        },
+        {
+          "file": "vehicle_allocation_annotate_choosers_preprocessor.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/vehicle_allocation_annotate_choosers_preprocessor.csv",
+          "change": "none"
+        },
+        {
+          "file": "annotate_tours_tour_mode_choice.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/annotate_tours_tour_mode_choice.csv",
+          "change": "none"
+        },
+        {
+          "file": "tour_mode_choice.yaml",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/tour_mode_choice.yaml",
+          "change": "none"
+        },
+        {
+          "file": "trip_mode_choice.yaml",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/trip_mode_choice.yaml",
+          "change": "none"
+        },
+        {
+          "file": "tour_mode_choice.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/tour_mode_choice.csv",
+          "change": "the 11 rows that multiply a distance by costPerMile (labels util_DRIVEALONEFREE_Operating_cost, util_DRIVEALONEPAY_Operating_cost, util_SHARED2FREE_Operating_cost, util_SHARED2PAY_Operating_cost, util_SHARED3FREE_Operating_cost, util_SHARED3PAY_Operating_cost, and util_DRIVE_LOC, _LRF, _EXP, _HVY, and _COM_Fare_and_operating_cost) replaced by the rows of the same label in activitysim/examples/prototype_mtc_extended/configs/tour_mode_choice.csv, which read the allocated vehicle's cost (df.sov_auto_op_cost, df.sr2_auto_op_cost, df.sr3p_auto_op_cost); every other row is prototype_mtc's"
+        },
+        {
+          "file": "trip_mode_choice.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/trip_mode_choice.csv",
+          "change": "the 16 rows that multiply a distance by costPerMile (the six util_..._Operating_cost rows and the ten util_DRIVE_..._outbound and _inbound_Fare_and_operating_cost rows) replaced by the rows of the same label in activitysim/examples/prototype_mtc_extended/configs/trip_mode_choice.csv, which read the tour's vehicle cost (df.auto_op_cost); every other row is prototype_mtc's"
+        },
+        {
+          "file": "tour_mode_choice_annotate_choosers_preprocessor.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/tour_mode_choice_annotate_choosers_preprocessor.csv",
+          "change": "lines 18 to 28 of activitysim/examples/prototype_mtc_extended/configs/tour_mode_choice_annotate_choosers_preprocessor.csv (the auto operating cost rows) inserted after line 17"
+        },
+        {
+          "file": "trip_mode_choice_annotate_trips_preprocessor.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/trip_mode_choice_annotate_trips_preprocessor.csv",
+          "change": "lines 22 to 24 of activitysim/examples/prototype_mtc_extended/configs/trip_mode_choice_annotate_trips_preprocessor.csv (the tour's vehicle and its operating cost) inserted after line 23"
+        }
+      ],
+      "combined": [
+        {
+          "with": [
+            "work_from_home"
+          ],
+          "path": "options/vehicles/with_work_from_home",
+          "files": [
+            {
+              "file": "settings.yaml",
+              "upstream": "activitysim/examples/prototype_mtc/configs/settings.yaml",
+              "change": "new file: prototype_mtc's model list with work_from_home after workplace_location, vehicle_type_choice after auto_ownership_simulate, and vehicle_allocation after non_mandatory_tour_scheduling; inherit_settings: True takes every other setting from the pack"
+            }
+          ]
+        }
+      ],
+      "notes": [
+        "tour_mode_choice.yaml and trip_mode_choice.yaml are prototype_mtc_extended's files unchanged. They differ from prototype_mtc's in that vehicles is added to the preprocessor's TABLES, tour mode choice gains the annotate_tours setting that writes selected_vehicle and a compute_settings block that only sharrow reads, trip mode choice has one commented-out block replaced by another, and five lines lose trailing spaces.",
+        "The vehicle type choice and vehicle allocation coefficients ship with prototype_mtc_extended. Upstream does not state the survey they were estimated from; the CBSA constants (SFO, SAN, ATL, SEA, DET, MSP, DCA, OREG, OHIO) suggest a pooled national sample: [VERIFY: survey, regions, and year behind vehicle_type_choice_op4_coefficients.csv and vehicle_allocation_coefficients.csv]. They are uncalibrated for any region this pack runs.",
+        "vehicle_type_data.csv describes model years 1998 to 2017 (FLEET_YEAR: 2017, ages 1 to 20). Per upstream's documentation (docs/dev-guide/components/vehicle_type_choice.md), makes, models, MPG, and electric range are from the U.S. EPA, prices from the National Household Travel Survey, and the operating cost is fuel at $3.00 a gallon plus AAA's 2017 maintenance cost, in cents per mile. Changing FLEET_YEAR without a newer data file drops alternatives, because ages are computed from it. The file ships under ActivitySim's BSD-3-Clause license.",
+        "CONSTANTS in vehicle_type_choice.yaml are the Bay Area's: CBSA SFO, MSA_POP 3,320,000, CHARGERS_PER_CAP 0.000721205. A run for another region sets them in an override vehicle_type_choice.yaml with inherit_settings: True; a CBSA outside the nine listed turns every region constant off.",
+        "NewPrice is in 2017 dollars and is segmented by household income at 25, 50, 100, and 150 thousand, while the pack's incomes are in year-2000 dollars; operating costs are 2017 cents per mile, while costPerMile (18.29, used for vehicles from outside the household) is prototype_mtc's: [VERIFY: dollar year of the income breaks in vehicle_type_choice_op4.csv].",
+        "With options/work_from_home also on, search options/vehicles/with_work_from_home first: both options change settings.yaml. Pack::option_dirs refuses the pair without it. This option and options/telecommute_frequency both change settings.yaml and have no combined folder, so Pack::option_dirs refuses that pair.",
+        "Vehicle allocation does not stop two tours of one household from using the same vehicle at the same time, as upstream's documentation says. At-work subtours and trips use their tour's vehicle.",
+        "Several spec rows use pandas string and group operations the expression evaluator lacks; the engine computes them natively (crates/tm-abm/src/steps/vehicle_expressions.rs) and recognizes them by their exact text, so editing those rows makes the engine refuse them by name."
+      ]
+    },
+    {
+      "name": "school_escorting",
+      "title": "School escorting, from ActivitySim's prototype_mtc_extended example",
+      "path": "options/school_escorting",
+      "default_on": false,
+      "adds_steps": [
+        "school_escorting"
+      ],
+      "source": {
+        "repository": "https://github.com/ActivitySim/activitysim",
+        "tag": "v1.6.0",
+        "commit": "8ca6741c83e44e70fbfe718cb91066dece989805",
+        "path": "activitysim/examples/prototype_mtc_extended/configs, prototype_mtc/configs",
+        "excluded": [
+          "school_escorting_preprocessor_outbound_cond.csv: school_escorting.yaml names school_escorting_preprocessor_outbound for the conditional outbound stage too, so upstream never reads it.",
+          "prototype_mtc_extended's two demonstration rows in non_mandatory_tour_frequency_alternatives.csv and stop_frequency_alternatives.csv ('extension for flexible ids demonstration, should be removed for actual model run') and the matching othdiscr rows in trip_scheduling_probs.csv: they are not part of school escorting.",
+          "annotate_non_mandatory_tour_frequency.csv: no settings file names it; non_mandatory_tour_frequency recounts tours after the escort tours in code (abm/models/non_mandatory_tour_frequency.py:490-492)."
+        ],
+        "modified": true
+      },
+      "license": {
+        "spdx": "BSD-3-Clause",
+        "holder": "Zephyr Foundation",
+        "file": "options/school_escorting/LICENSE.txt"
+      },
+      "files": [
+        {
+          "file": "settings.yaml",
+          "upstream": "activitysim/examples/prototype_mtc/configs/settings.yaml",
+          "change": "new file: prototype_mtc's model list with school_escorting after mandatory_tour_scheduling, where prototype_mtc_extended runs it; inherit_settings: True takes every other setting from the pack"
+        },
+        {
+          "file": "school_escorting.yaml",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/school_escorting.yaml",
+          "change": "none"
+        },
+        {
+          "file": "school_escorting_alts.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/school_escorting_alts.csv",
+          "change": "none"
+        },
+        {
+          "file": "school_escorting_outbound.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/school_escorting_outbound.csv",
+          "change": "none"
+        },
+        {
+          "file": "school_escorting_inbound.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/school_escorting_inbound.csv",
+          "change": "none"
+        },
+        {
+          "file": "school_escorting_outbound_cond.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/school_escorting_outbound_cond.csv",
+          "change": "none"
+        },
+        {
+          "file": "school_escorting_coefficients_outbound.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/school_escorting_coefficients_outbound.csv",
+          "change": "none"
+        },
+        {
+          "file": "school_escorting_coefficients_inbound.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/school_escorting_coefficients_inbound.csv",
+          "change": "none"
+        },
+        {
+          "file": "school_escorting_coefficients_outbound_cond.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/school_escorting_coefficients_outbound_cond.csv",
+          "change": "none"
+        },
+        {
+          "file": "school_escorting_preprocessor_outbound.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/school_escorting_preprocessor_outbound.csv",
+          "change": "none"
+        },
+        {
+          "file": "school_escorting_preprocessor_inbound.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/school_escorting_preprocessor_inbound.csv",
+          "change": "none"
+        },
+        {
+          "file": "non_mandatory_tour_destination.yaml",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/non_mandatory_tour_destination.yaml",
+          "change": "none"
+        },
+        {
+          "file": "annotate_non_mandatory_destination.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/annotate_non_mandatory_destination.csv",
+          "change": "none"
+        },
+        {
+          "file": "non_mandatory_tour_scheduling.yaml",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/non_mandatory_tour_scheduling.yaml",
+          "change": "none"
+        },
+        {
+          "file": "non_mandatory_tour_scheduling_annotate_tours_preprocessor.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/non_mandatory_tour_scheduling_annotate_tours_preprocessor.csv",
+          "change": "none"
+        },
+        {
+          "file": "tour_scheduling_nonmandatory_coefficients.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/tour_scheduling_nonmandatory_coefficients.csv",
+          "change": "none"
+        },
+        {
+          "file": "stop_frequency_annotate_tours_preprocessor.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/stop_frequency_annotate_tours_preprocessor.csv",
+          "change": "none"
+        },
+        {
+          "file": "stop_frequency_school.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/stop_frequency_school.csv",
+          "change": "none"
+        },
+        {
+          "file": "stop_frequency_work.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/stop_frequency_work.csv",
+          "change": "none"
+        },
+        {
+          "file": "stop_frequency_univ.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/stop_frequency_univ.csv",
+          "change": "none"
+        },
+        {
+          "file": "stop_frequency_escort.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/stop_frequency_escort.csv",
+          "change": "none"
+        },
+        {
+          "file": "stop_frequency_coefficients_school.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/stop_frequency_coefficients_school.csv",
+          "change": "none"
+        },
+        {
+          "file": "stop_frequency_coefficients_work.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/stop_frequency_coefficients_work.csv",
+          "change": "none"
+        },
+        {
+          "file": "stop_frequency_coefficients_univ.csv",
+          "upstream": "activitysim/examples/prototype_mtc_extended/configs/stop_frequency_coefficients_univ.csv",
+          "change": "none"
+        },
+        {
+          "file": "stop_frequency_coefficients_escort.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/stop_frequency_coefficients_escort.csv",
+          "change": "line 29 of activitysim/examples/prototype_mtc_extended/configs/stop_frequency_coefficients_escort.csv appended (coef_unavail, -999). prototype_mtc_extended's file also rewrites five of MTC's coefficients with fewer digits (-2.7960000000000003 as -2.796), which changes their float values; MTC's values are kept"
+        },
+        {
+          "file": "tour_scheduling_nonmandatory.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/tour_scheduling_nonmandatory.csv",
+          "change": "lines 97 to 100 of activitysim/examples/prototype_mtc_extended/configs/tour_scheduling_nonmandatory.csv appended (a pure escort tour must start, or end, at its school time and end before the chauffeur's next one). prototype_mtc_extended also rewrites MTC's other rows in another expression style; MTC's rows are kept"
+        },
+        {
+          "file": "tour_mode_choice.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/tour_mode_choice.csv",
+          "change": "lines 345 to 347 of activitysim/examples/prototype_mtc_extended/configs/tour_mode_choice.csv appended (no drive alone with one or more escortees on the tour, no shared ride 2 with two or more). prototype_mtc_extended's other changes (vehicle operating costs, transit scale factor written as 100) belong to other models and are left out"
+        },
+        {
+          "file": "trip_mode_choice.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/trip_mode_choice.csv",
+          "change": "lines 406 to 408 of activitysim/examples/prototype_mtc_extended/configs/trip_mode_choice.csv appended (the same two rows for trips, reading num_escortees). prototype_mtc_extended's other changes belong to other models and are left out"
+        },
+        {
+          "file": "trip_mode_choice_annotate_trips_preprocessor.csv",
+          "upstream": "activitysim/examples/prototype_mtc/configs/trip_mode_choice_annotate_trips_preprocessor.csv",
+          "change": "lines 94 and 95 of activitysim/examples/prototype_mtc_extended/configs/trip_mode_choice_annotate_trips_preprocessor.csv appended (num_escortees from escort_participants)"
+        }
+      ],
+      "combined": [
+        {
+          "with": [
+            "work_from_home"
+          ],
+          "path": "options/school_escorting/with_work_from_home",
+          "files": [
+            {
+              "file": "settings.yaml",
+              "upstream": "activitysim/examples/prototype_mtc/configs/settings.yaml",
+              "change": "new file: prototype_mtc's model list with work_from_home after workplace_location and school_escorting after mandatory_tour_scheduling"
+            }
+          ]
+        }
+      ],
+      "notes": [
+        "The school escorting coefficients ship with prototype_mtc_extended. Upstream does not state the survey they were estimated from: [VERIFY: survey, region, and year behind school_escorting_coefficients_outbound.csv, _inbound.csv, and _outbound_cond.csv]. They are uncalibrated for any region this pack runs.",
+        "Escortees are students under 16 (ESCORTEE_AGE_CUTOFF) with a mandatory day pattern, up to three per household, youngest first. Chauffeurs are the two persons over 18 (CHAPERONE_AGE_CUTOFF) with the highest weight 100 x person type + 10 x (1 for sex code 1, else 2) + 1 x (age over 25).",
+        "Each stage reads auto times and distances from SOV_TIME and SOV_DIST in the AM period, whatever the school start time.",
+        "With the trip mode choice rows as upstream ships them, no trip can drive alone: num_escortees is len(escort_participants.fillna('').split('_')), which is 1 for a trip with no escortee, so the -999 drive alone term applies to every trip (trip_mode_choice_annotate_trips_preprocessor.csv line 95 and trip_mode_choice.csv line 407 of prototype_mtc_extended). In the se_seed0 reference run, 0 of 24,335 trips drive alone against 246 of 23,583 without the option, while 327 tours keep drive alone as their tour mode. The donor files reproduce this behavior. Regional runs use a separate override that counts an empty list as zero. The reference suite compares both versions.",
+        "With options/work_from_home also on, search options/school_escorting/with_work_from_home first: both options change settings.yaml. Pack::option_dirs refuses the pair without it. This option and options/vehicles both change settings.yaml, tour_mode_choice.csv, trip_mode_choice.csv, and trip_mode_choice_annotate_trips_preprocessor.csv, and with options/telecommute_frequency settings.yaml and the escort stop frequency files; there is no combined folder for either pair, so Pack::option_dirs refuses both."
+      ]
+    }
+  ]
+}

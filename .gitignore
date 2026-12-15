@@ -1,0 +1,34 @@
+# Rust
+target/
+**/*.rs.bk
+
+# Front end
+node_modules/
+dist/
+
+# Reference environments and material fetched at pinned versions (never shipped, never committed)
+/reference/upstream/
+/reference/.venvs/
+__pycache__/
+*.pyc
+
+# Generated reference outputs and run outputs
+/fixtures/
+/runs/
+
+# Local data cache
+/.cache/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Parity ledger entries written by tests (the report in docs/ is committed)
+/parity/

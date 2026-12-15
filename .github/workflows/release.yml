@@ -1,0 +1,219 @@
+# Builds the Windows installers when a version tag (v*) is pushed, tests the
+# setup .exe on the runner, and attaches every download to a DRAFT GitHub
+# release. A person reviews the draft and publishes it by hand.
+#
+# Downloads attached to the release:
+#   travel-model_<version>_x64-setup.exe     per-user installer (NSIS), no administrator rights
+#   travel-model_<version>_x64_en-US.msi     per-machine installer (WiX), for IT deployment
+#   travel-model_<version>_x64_portable.zip  the app, model pack, and notices, no installer
+#   CONTENTS-SHA256.txt                      SHA-256 of the files inside the portable ZIP
+#   SHA256SUMS.txt                           SHA-256 of each file above
+#
+# Third-party actions are pinned to full commit SHAs; the comment after each
+# SHA is the release tag it was resolved from. The only credential used is the
+# workflow's built-in GITHUB_TOKEN.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # Must match productName and mainBinaryName in apps/desktop/src-tauri/tauri.conf.json.
+  PRODUCT_NAME: Travel Model
+  BINARY_NAME: travel-model
+  # Prefix for release asset file names (GitHub rewrites spaces and parentheses).
+  ASSET_PREFIX: travel-model
+
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+    with:
+      rebuild: true
+  release:
+    needs: verify
+    name: Build, smoke-test, and draft the release
+    runs-on: windows-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write # create the draft release and upload its assets
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: apps/desktop
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain from rust-toolchain.toml
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup toolchain install
+          rustup show active-toolchain
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Set up pnpm (version from apps/desktop/package.json)
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: apps/desktop/package.json
+
+      - name: Install front-end dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check that the tag matches the app version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $meta = cargo metadata --no-deps --format-version 1 --manifest-path src-tauri/Cargo.toml | ConvertFrom-Json
+          $version = $meta.packages[0].version
+          $npmVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:TAG -ne "v$version") { throw "Tag $env:TAG does not match src-tauri/Cargo.toml version $version" }
+          if ($npmVersion -ne $version) { throw "package.json version $npmVersion does not match Cargo.toml version $version" }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      # --- Code signing hook (inactive) ---------------------------------------
+      # Builds are unsigned until the owner chooses a signing service (see
+      # apps/desktop/README.md, "Open decisions"). To turn signing on:
+      #   1. Add a step here that installs the chosen signing tool and signs in
+      #      through that service's own mechanism (for example, OpenID Connect
+      #      with `id-token: write` added to this job's permissions). Add no
+      #      long-lived secret unless the service requires one.
+      #   2. Give the build step a config override that sets
+      #      bundle.windows.signCommand, for example:
+      #        pnpm tauri build --config '{"bundle":{"windows":{"signCommand":{"cmd":"<tool>","args":["sign","...","%1"]}}}}'
+      #      Tauri then signs the app binary and both installers.
+      #   3. Change "Report signature status" below to fail when a file is not signed.
+      # ------------------------------------------------------------------------
+
+      - name: Check bundled dependency notices
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo fetch --locked --manifest-path src-tauri/Cargo.toml
+          node scripts/rust-notices.mjs --check --require-complete
+          node scripts/third-party-notices.mjs --check
+
+      - name: Build the app and both installers
+        run: ./scripts/build-release.ps1
+
+      - name: Self-test the app binary
+        run: ./scripts/self-test.ps1 -Exe "src-tauri/target/release/$env:BINARY_NAME.exe" -ExpectedVersion $env:VERSION
+
+      - name: Confirm that broken packages fail verification
+        run: ./scripts/test-packaging.ps1
+
+      - name: Package and verify portable, NSIS, and MSI contents
+        run: ./scripts/package-release.ps1 -OutputDir (Join-Path $env:RUNNER_TEMP 'release-assets')
+
+      - name: Report signature status
+        run: |
+          Get-ChildItem $env:ASSETS_DIR -Include *.exe, *.msi -Recurse |
+            ForEach-Object { Get-AuthenticodeSignature -LiteralPath $_.FullName } |
+            Format-Table @{ n = 'File'; e = { Split-Path $_.Path -Leaf } }, Status -AutoSize
+
+      - name: Smoke-test the setup .exe (silent install, self-test, uninstall)
+        run: |
+          $setup = Join-Path $env:ASSETS_DIR "$($env:ASSET_PREFIX)_$($env:VERSION)_x64-setup.exe"
+
+          # The installer must not ask for elevation. The runner account is an
+          # administrator, so a successful install alone would not show this.
+          $manifest = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($setup))
+          $level = [regex]::Match($manifest, 'requestedExecutionLevel\s+level="(\w+)"')
+          if (-not $level.Success) { throw 'No requestedExecutionLevel found in the setup .exe manifest' }
+          if ($level.Groups[1].Value -ne 'asInvoker') { throw "Setup .exe requests '$($level.Groups[1].Value)', expected 'asInvoker'" }
+          Write-Host "Setup .exe requested execution level: $($level.Groups[1].Value)"
+
+          # Silent per-user install.
+          $install = Start-Process -WindowStyle Hidden -FilePath $setup -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installer exited with $($install.ExitCode)" }
+
+          $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$env:PRODUCT_NAME"
+          if (-not (Test-Path -LiteralPath $key)) { throw "No per-user uninstall entry at $key" }
+          $entry = Get-ItemProperty -LiteralPath $key
+          $installDir = $entry.InstallLocation.Trim('"')
+          $expectedDir = Join-Path $env:LOCALAPPDATA $env:PRODUCT_NAME
+          if ($installDir -ne $expectedDir) { throw "Installed to $installDir, expected $expectedDir" }
+          Write-Host "Installed to $installDir, version $($entry.DisplayVersion)"
+          Get-ChildItem -LiteralPath $installDir | Format-Table Name, Length -AutoSize
+          # Compare every resource and the binary, including pack options and notices.
+          ./scripts/verify-package.ps1 -Directory $installDir -Installed
+          if (-not (Test-Path -LiteralPath (Join-Path $installDir 'uninstall.exe'))) { throw 'Installed uninstaller is missing' }
+
+          # The installed app starts and reports its name and version.
+          $exe = Join-Path $installDir "$env:BINARY_NAME.exe"
+          ./scripts/self-test.ps1 -Exe $exe -ExpectedVersion $env:VERSION
+
+          # Silent uninstall. The NSIS uninstaller copies itself to %TEMP% and
+          # relaunches, so wait for the files and registry entry to go.
+          $uninstaller = $entry.UninstallString.Trim('"')
+          $uninstall = Start-Process -WindowStyle Hidden -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { throw "Uninstaller exited with $($uninstall.ExitCode)" }
+          $deadline = (Get-Date).AddSeconds(120)
+          while (((Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $key)) -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 2
+          }
+          if (Test-Path -LiteralPath $exe) { throw "Uninstall left $exe in place" }
+          if (Test-Path -LiteralPath $key) { throw "Uninstall left the registry entry $key" }
+          foreach ($special in 'Programs', 'DesktopDirectory') {
+            $shortcut = Join-Path ([Environment]::GetFolderPath($special)) "$env:PRODUCT_NAME.lnk"
+            if (Test-Path -LiteralPath $shortcut) { throw "Uninstall left $shortcut" }
+          }
+          Write-Host 'Uninstalled cleanly.'
+
+      # Keep unresolved license-text gaps visible and block distribution.
+      - name: Require complete Rust license texts before uploading
+        run: node scripts/rust-notices.mjs --check --require-complete
+
+      - name: Attach the downloads to a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $files = @(Get-ChildItem $env:ASSETS_DIR -File | ForEach-Object FullName)
+          $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          @"
+          Build $env:TAG of $env:PRODUCT_NAME for Windows 11 (x64).
+
+          Start with the setup program for your Windows account. Choose a county, review the public data and start a weekday run. The [planner guide](https://github.com/$env:GH_REPO/blob/$env:TAG/docs/planner-guide.md) explains how to read the results.
+
+          Travel Model uses methods from ActivitySim 1.6.0 and AequilibraE 1.7.2. Regional estimates use borrowed Bay Area coefficients and remain **uncalibrated**. Check the source years, convergence and local traffic counts before using an estimate in a planning decision.
+
+          | File | Use |
+          |---|---|
+          | ``$($env:ASSET_PREFIX)_$($env:VERSION)_x64-setup.exe`` | Installs for the current user. No administrator rights needed. |
+          | ``$($env:ASSET_PREFIX)_$($env:VERSION)_x64_en-US.msi`` | Installs for all users. IT staff need administrator rights. |
+          | ``$($env:ASSET_PREFIX)_$($env:VERSION)_x64_portable.zip`` | The app, complete model pack with options, and license notices without an installer. Extract the whole ZIP before running. Needs the Microsoft Edge WebView2 Runtime, which Windows 11 includes. |
+          | ``CONTENTS-SHA256.txt`` | Checks the files in the portable ZIP. Each installer sets its own format identifier, so the installed executable has a different checksum. |
+          | ``SHA256SUMS.txt`` | SHA-256 of each release asset. |
+
+          These files are unsigned. Windows may warn about or block the installation. Follow your agency's software policy.
+          "@ | Set-Content -LiteralPath $notes -Encoding utf8
+
+          # Re-running the workflow updates a draft; it never touches a published release.
+          $existing = gh release view $env:TAG --json isDraft --jq .isDraft 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            if ($existing -ne 'true') { throw "Release $env:TAG is already published; not changing it." }
+            gh release edit $env:TAG --notes-file $notes
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit exited with $LASTEXITCODE" }
+            gh release upload $env:TAG @files --clobber
+          } else {
+            gh release create $env:TAG @files --draft --verify-tag --title "$env:PRODUCT_NAME $env:TAG" --notes-file $notes
+          }
+          if ($LASTEXITCODE -ne 0) { throw "gh exited with $LASTEXITCODE" }

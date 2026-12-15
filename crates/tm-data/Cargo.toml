@@ -1,0 +1,36 @@
+[package]
+name = "tm-data"
+description = "Public data for travel models: download and cache, provenance ledger, vintage discovery, regions, the Census Bureau sources (TIGER/Line, LODES, ACS, PUMS), OpenStreetMap extracts, and GTFS transit feeds."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Blocking HTTP client (MIT OR Apache-2.0). The "rustls" feature selects rustls
+# with the ring provider and the bundled Mozilla root list, so the build needs
+# no NASM, CMake, or OpenSSL. Gzip decoding is left off on purpose: files that
+# are themselves .gz must be stored exactly as published.
+ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
+# Zip reading for TIGER/Line, Gazetteer, and PUMS archives (MIT). Deflate only.
+zip = { version = "9.5.1", default-features = false, features = ["deflate-flate2"] }
+# Gzip for LODES files (MIT OR Apache-2.0), pure-Rust miniz_oxide backend.
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+# Shapefile and dBase reading for TIGER/Line (MIT).
+shapefile = "0.9.0"
+csv = "1.4.0"
+# Software math (MIT), so distances are identical on every operating system.
+libm = { workspace = true }
+# OpenStreetMap PBF reading (MIT OR Apache-2.0). Default features are replaced
+# by "rust-zlib", the pure-Rust miniz_oxide backend this crate already uses.
+# It brings protobuf (MIT), rayon (MIT OR Apache-2.0) for parallel block
+# decoding, and memmap2; its build script runs protobuf-codegen in pure Rust,
+# so no protoc, NASM, CMake, or OpenSSL is needed.
+osmpbf = { version = "0.3.8", default-features = false, features = ["rust-zlib"] }
+serde = { version = "1.0.229", features = ["derive"] }
+# "float_roundtrip" makes JSON number parsing exact, so cached figures read back
+# bit for bit.
+serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+
+[lints]
+workspace = true

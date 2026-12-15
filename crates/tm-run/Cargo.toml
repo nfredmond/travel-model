@@ -1,0 +1,31 @@
+[package]
+name = "tm-run"
+description = "One model run for a region, in named stages: public data, zones, synthetic population, land use, networks, skims, the demand model and traffic assignment in a feedback loop, and the run folder. Also the travel-model command line."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "travel-model"
+path = "src/bin/travel-model.rs"
+
+[dependencies]
+tm-core.workspace = true
+tm-data = { path = "../tm-data" }
+tm-zones = { path = "../tm-zones" }
+tm-synth = { path = "../tm-synth" }
+tm-roadnet = { path = "../tm-roadnet" }
+tm-transit = { path = "../tm-transit" }
+tm-abm = { path = "../tm-abm" }
+tm-net = { path = "../tm-net" }
+tm-check = { path = "../tm-check" }
+csv.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tm-parity = { path = "../tm-parity" }
+
+[lints]
+workspace = true

@@ -1,0 +1,69 @@
+Travel Model
+A first weekday model for a US study area
+Windows 11, 64-bit
+
+These results are uncalibrated. The model borrows travel behavior from
+the San Francisco Bay Area. Check it against local observations before
+using any estimate in a transportation decision.
+
+1. Start the app
+
+   From the installed app, use the Windows Start menu. For a portable
+   copy, extract the entire ZIP first. Keep travel-model.exe with its
+   packs and licenses folders. Double-click travel-model.exe.
+   The first run needs internet access. No account or API key is needed.
+
+2. Choose a study area
+
+   Search by county name or five-digit code as soon as the county list
+   loads. You can also wait for the map, city and metropolitan planning
+   organization lists. Review the whole counties in your study area.
+   Start with one small county. Select Review data.
+
+3. Review public data
+
+   Leave offline mode off for the first run. If Check model size appears,
+   you can get just the Census boundaries first. The estimate covers
+   the base travel tables. The full run needs more memory.
+
+   The app can take several minutes to check the sources. Review the
+   dates, file sizes and gaps. The Private School Survey is optional
+   and requires accepting its terms. Select Review run settings.
+   Starting the run will download missing files.
+
+4. Run the model
+
+   Keep the standard settings for a first run. If memory is limited,
+   open Model settings and select Use one model worker. Choose Start
+   the run. Keep the computer awake. Large regions can take hours and
+   exceed available memory even with one worker.
+
+   To pause, choose Stop the run and wait. Return to Run and choose
+   Resume the run or Resume with one worker. Keep the same app build,
+   model pack and data folders. Do not edit the run's files.
+
+5. See the results
+
+   Select See the results. Review Overview, Notices and Reality check.
+   In Overview, confirm that the saved files match. If a file has
+   changed or is missing, restore a complete copy or repeat the run.
+   Check whether the model converged. On Maps, choose a road or zone.
+   For a road, select a period and check the link direction. A two-way
+   link includes traffic in both directions. A divided highway can have
+   separate one-way links. The table also works without map graphics.
+   Save PNG checks a verified study again and writes a labeled image
+   to the run's exports folder. If a file changed while the map was
+   open, reopen the study and check Overview.
+
+   To compare finished runs for the same counties, open Overview and
+   choose Compare with a saved run. Check the seed, sources, model
+   settings and convergence of both runs before interpreting changes.
+
+   Review Data sources and About this model before sharing a result.
+   Record the study area, seed, data years, limitations and model status.
+   Open the run folder to find the tables and maps. About lists local
+   storage locations. Keep a copy of the run and its matching data.
+
+The app uses methods from ActivitySim 1.6.0 and AequilibraE 1.7.2.
+See About for the tested cases and THIRD-PARTY-NOTICES.md for credits.
+The project is independent of both source projects.

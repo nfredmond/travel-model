@@ -1,0 +1,20 @@
+# telecommute_frequency: how many days a week each worker with a workplace
+# telecommutes (No_Telecommute, 1_day_week, 2_3_days_week, 4_days_week).
+#
+# Adapted from ActivitySim v1.6.0 (commit 8ca6741c83e44e70fbfe718cb91066dece989805),
+# activitysim/examples/prototype_mwcog/configs/telecommute_frequency.yaml.
+# Copyright (c) Zephyr Foundation. BSD 3-Clause License; see LICENSE.txt.
+#
+# Changes from the MWCOG file (see README.md):
+# - preprocessor added. It gives MWCOG's spec three columns prototype_mtc
+#   persons lack: SEX (from `sex`), has_young_children, and has_children_6_to_12.
+# - comments rewritten. MWCOG's settings (SPEC, COEFFICIENTS, LOGIT_TYPE) are unchanged.
+
+SPEC: telecommute_frequency.csv
+COEFFICIENTS: telecommute_frequency_coeffs.csv
+
+LOGIT_TYPE: MNL
+
+preprocessor:
+  SPEC: telecommute_frequency_annotate_persons_preprocessor
+  DF: persons

@@ -1,0 +1,17 @@
+[package]
+name = "tm-choice"
+description = "Choice kernels ported from ActivitySim 1.6.0: logit probabilities, choices, nested logit, inverse-CDF sampling, choice among sampled alternatives, accessibility accumulation."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tm-core = { path = "../tm-core" }
+
+[dev-dependencies]
+tm-parity = { path = "../tm-parity" }
+serde_json.workspace = true
+
+[lints]
+workspace = true

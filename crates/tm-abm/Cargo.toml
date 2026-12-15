@@ -1,0 +1,24 @@
+[package]
+name = "tm-abm"
+description = "ActivitySim model packs: configuration, spec and coefficient files, skims, and input tables."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tm-core = { path = "../tm-core" }
+tm-expr = { path = "../tm-expr" }
+tm-choice = { path = "../tm-choice" }
+tm-timetable = { path = "../tm-timetable" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# YAML event parser (MIT OR Apache-2.0). Scalar typing follows PyYAML's YAML 1.1
+# resolver, implemented in src/yaml.rs, not the parser's own YAML 1.2 rules.
+saphyr-parser = "=0.3.4"
+
+[dev-dependencies]
+tm-parity = { path = "../tm-parity" }
+
+[lints]
+workspace = true

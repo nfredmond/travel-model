@@ -1,0 +1,32 @@
+[package]
+name = "travel-model"
+version = "0.1.0"
+description = "Desktop shell for Travel Model."
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# The desktop shell is its own Cargo workspace for now. The root workspace
+# excludes `apps/` until the installer pipeline is integrated with the engine.
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2.7.4", features = [] }
+
+[dependencies]
+tauri = { version = "2.12.5", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The repository's public-data layer: county, MPO, and place lists for the
+# region picker, and the provenance ledger for the data review screen.
+tm-data = { path = "../../../crates/tm-data" }
+# The run library: the same stages the command line runs, called from the
+# run screen. The results screen reads the run folder it writes.
+tm-run = { path = "../../../crates/tm-run" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

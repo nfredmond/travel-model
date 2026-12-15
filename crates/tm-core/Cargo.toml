@@ -1,0 +1,16 @@
+[package]
+name = "tm-core"
+description = "Shared foundations: reproducible random number streams, deterministic math, typed tables."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libm.workspace = true
+
+[dev-dependencies]
+tm-parity.workspace = true
+
+[lints]
+workspace = true

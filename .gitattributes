@@ -1,0 +1,8 @@
+# The model pack and generated license records are verified byte for byte.
+# Do not let a user's Git settings convert the donor CSV and YAML files.
+* text=auto eol=lf
+packs/** -text
+licenses/** -text
+*.ico binary
+*.icns binary
+*.png binary

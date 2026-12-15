@@ -1,0 +1,19 @@
+[package]
+name = "tm-roadnet"
+description = "The model's road, walk, and bicycle networks built from OpenStreetMap: link attributes from published default tables, cleaning, zone connectors, skims, and traffic assignment on the tm-net kernels."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+csv.workspace = true
+libm.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tm-core.workspace = true
+tm-data = { path = "../tm-data" }
+tm-net = { path = "../tm-net" }
+
+[lints]
+workspace = true

@@ -1,0 +1,20 @@
+[package]
+name = "tm-synth"
+description = "Synthetic population for a region of whole US counties from public data: PUMS seed records balanced to ACS and 2020 Census controls by block group, PopulationSim's method rewritten in Rust."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tm-core.workspace = true
+tm-data = { path = "../tm-data" }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# The engine's own input reader, to prove it accepts the CSV files.
+tm-abm = { path = "../tm-abm" }
+
+[lints]
+workspace = true

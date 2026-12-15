@@ -1,0 +1,3 @@
+# Reference environment for AequilibraE parity fixtures. Compile with:
+#   uv pip compile reference/aequilibrae/requirements.in --python-version 3.12 -o reference/aequilibrae/requirements.txt
+aequilibrae==1.7.2
