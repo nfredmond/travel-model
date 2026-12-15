@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Travel Model | Free travel demand modeling for local planners</title>
+<meta name="description" content="Choose a US county, download public data and map estimated weekday travel. A free, open-source Windows app built in Rust.">
+<meta name="theme-color" content="#103448">
+<meta property="og:title" content="Travel Model">
+<meta property="og:description" content="Estimate weekday trips and map traffic in your community. Free and open source for Windows 11.">
+<link rel="icon" href="mark.svg">
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M5 5h14v14"/></symbol>
+<symbol id="down" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 16v5h16v-5"/></symbol>
+<symbol id="github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .6a11.7 11.7 0 0 0-3.7 22.8c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.7-1.3-1.7-1.1-.8.1-.8.1-.8 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.8 0-1.3.4-2.3 1.2-3.2-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.3 1.2a11.6 11.6 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.1.8.9 1.2 1.9 1.2 3.2 0 4.5-2.7 5.5-5.4 5.8.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A11.7 11.7 0 0 0 12 .6Z"/></symbol>
+</svg>
+<header><div class="wrap top">
+<a class="brand" href="./"><img width="38" height="36" src="mark.svg" alt="">Travel Model</a>
+<nav aria-label="Main"><a href="#how">How it works</a><a href="#evidence">Verification</a><a href="https://github.com/nfredmond/travel-model/blob/main/docs/planner-guide.md">Planner guide <svg><use href="#arrow"/></svg></a></nav>
+<a class="source" href="https://github.com/nfredmond/travel-model"><svg><use href="#github"/></svg> GitHub</a>
+</div></header>
+<main id="main">
+<section class="hero" aria-labelledby="title">
+<div class="wrap intro">
+<div class="copy">
+<p class="open"><span></span> Free and open source</p>
+<h1 id="title">Model travel in<br>your community.</h1>
+<p class="lead">Choose a US county or group of counties. Travel Model gathers public data, estimates weekday trips and maps traffic on local roads.</p>
+<div class="actions"><a class="button" href="https://github.com/nfredmond/travel-model/releases/download/v0.1.0/travel-model_0.1.0_x64-setup.exe"><svg><use href="#down"/></svg>Download for Windows</a><a class="textlink" href="#download">All downloads <span>↓</span></a></div>
+<p class="version">Windows 11 (x64) <b>·</b> v0.1.0 <b>·</b> Unsigned preview</p>
+</div>
+<figure class="map">
+<img id="traffic" width="2080" height="1520" src="daily_volume.webp" fetchpriority="high" alt="Modeled weekday traffic around Montpelier and Barre, Vermont. Higher volumes follow I-89 and the corridor between the two cities.">
+<figcaption>
+<div class="legend">
+<div class="map-title"><svg viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.8"/></svg>Washington County, VT</div>
+<div id="periods" hidden>
+<fieldset><legend class="sr">Map time period</legend>
+<label><input type="radio" name="period" value="daily_volume" checked><span>All day</span></label>
+<label><input type="radio" name="period" value="volume_AM"><span>Morning</span></label>
+<label><input type="radio" name="period" value="volume_PM"><span>Afternoon</span></label>
+</fieldset></div>
+<div class="key" aria-live="polite"><p id="units">Vehicles per weekday · Uncalibrated</p>
+<div class="ramp"><span></span><span></span><span></span><span></span></div><div class="ticks"><span>&gt;0</span><span>1,500</span><span>5,000</span><span>10,000+</span></div></div>
+</div>
+<a class="osm" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>
+</figcaption>
+</figure>
+</div></section>
+<section id="how" class="wrap block">
+<h2>How it works</h2>
+<div class="steps">
+<article><svg class="glyph" viewBox="0 0 76 60"><path fill="#dbf4ed" d="m4 18 19-8 23 9 21-8v38l-21 8-23-9-19 8Z"/><path d="M23 10v38m23-29v38"/><path stroke="#078579" stroke-dasharray="3 5" d="M10 41c6-16 20 3 32-3s9-8 17-10"/><path fill="#fff" d="M53 16c0 9-13 21-13 21S27 25 27 16a13 13 0 1 1 26 0Z"/><circle cx="40" cy="16" r="5" fill="#4ac1a6"/></svg>
+<h3>Choose your study area</h3><p>Search by county, place or planning organization. Confirm the counties to include and review data sources, dates and gaps.</p></article>
+<article><svg class="glyph" viewBox="0 0 76 60"><path d="M5 48C5 20 32 47 32 13M43 12c0 23 22 6 22 35M17 51h36" stroke="#078579" stroke-dasharray="4 5"/><path fill="#dbf4ed" d="M24 45v-6l4-11h18l5 11v6Z"/><path d="M24 38h27M28 45v4m19-4v4"/><path fill="white" d="M3 23V12l9-8 9 8v11zM8 23v-7h7v7M53 23V4h14v19H50m8-14h4m-4 5h4"/><circle fill="#4ac1a6" cx="9" cy="50" r="6"/><circle fill="#4ac1a6" cx="65" cy="50" r="6"/></svg>
+<h3>Run a weekday model</h3><p>The app downloads missing files and estimates where, when and how people travel. It updates travel times as roads fill up.</p></article>
+<article><svg class="glyph" viewBox="0 0 76 60"><rect x="4" y="6" width="60" height="42" rx="4" fill="#dbf4ed"/><path d="M4 15h60M10 10.5h1m4 0h1M29 48v7m10-7v7m-15 0h20"/><path stroke="#078579" d="m10 39 10-11 8 5 13-12M12 20l18 22"/><circle cx="53" cy="35" r="14" fill="white"/><path d="m63 45 10 10M46 40v-6m7 6V27m7 13V30" stroke-width="3"/></svg>
+<h3>Check the results</h3><p>Inspect individual roads, compare traffic with available counts and export a map with the model’s sources and limitations.</p></article>
+</div>
+<a class="textlink" href="https://github.com/nfredmond/travel-model/blob/main/docs/planner-guide.md">Read the planner guide <svg><use href="#arrow"/></svg></a>
+</section>
+<section id="evidence"><div class="wrap block split">
+<div><h2>What the tests tell us</h2><p>Travel Model combines methods from ActivitySim and AequilibraE in Rust. The Windows preview passed 29,525 comparisons against reference calculations on the same inputs.</p><a class="textlink" href="https://github.com/nfredmond/travel-model/blob/main/docs/handoff.md">Review the tests and limitations <svg><use href="#arrow"/></svg></a></div>
+<div><h3>Regional estimates are uncalibrated</h3><p>The model borrows travel behavior from the San Francisco Bay Area. Check local counts, transit coverage and the fit of the road network before using an estimate in a decision.</p><p>The map above shows part of a Washington County, Vermont run. Across 253 matched road sections, modeled weekday vehicle miles were 6.6% below the estimate from 2025 annual average daily traffic counts, which include weekends.</p></div>
+</div></section>
+<section id="download" class="wrap block split">
+<div><h2>Get Travel Model</h2><p>Free for Windows 11, 64-bit. You’ll need internet access for the first run. No account, API key or Python installation is required.</p>
+<p class="fine">Version 0.1.0 is an unsigned prerelease. Windows may warn about or block the installation. Follow your agency’s software policy.</p></div>
+<div class="downloads">
+<a href="https://github.com/nfredmond/travel-model/releases/download/v0.1.0/travel-model_0.1.0_x64-setup.exe"><strong>Windows setup</strong>Install for your account · EXE, 10.1 MB<svg><use href="#down"/></svg></a>
+<a href="https://github.com/nfredmond/travel-model/releases/download/v0.1.0/travel-model_0.1.0_x64_portable.zip"><strong>Portable copy</strong>Extract the entire folder · ZIP, 11.9 MB<svg><use href="#down"/></svg></a>
+<a href="https://github.com/nfredmond/travel-model/releases/download/v0.1.0/travel-model_0.1.0_x64_en-US.msi"><strong>Managed installation</strong>For IT administrators · MSI, 13.7 MB<svg><use href="#down"/></svg></a>
+<a href="https://github.com/nfredmond/travel-model/releases/tag/v0.1.0" class="textlink">Release notes and checksums <svg><use href="#arrow"/></svg></a>
+</div></section>
+</main>
+<footer><div class="wrap"><strong>Travel Model</strong><a href="https://github.com/nfredmond/travel-model/blob/main/THIRD-PARTY-NOTICES.md">Licenses and credits</a><a href="https://github.com/nfredmond/travel-model/issues">Report an issue <svg><use href="#arrow"/></svg></a></div></footer>
+</body></html>
