@@ -78,7 +78,7 @@ $study = @('run', '--county', '50015', '--seed', '1', '--cache', $cache, '--offl
 python -B reference/audit_region.py runs/one --repeat runs/four --repeat runs/resume
 ```
 
-The audit verifies every folder against its own file inventory. It requires the same seed, build, model settings and recalculated results signature. It checks the order of all nine stages and reports the workers and stages reused in each final attempt. For this example, expect one, four and four workers. Only the last run should list any reused stages, seven through `build-skims`. The audit rejects identical timing records, including a copied folder. These checks cannot authenticate an execution history.
+The audit verifies every folder against its own file inventory. It requires the same seed, build, model settings and recalculated results signature. It checks the order of all nine stages and reports the worker setting and stages reused in each final attempt. A `threads` value of zero means the app selected workers automatically. For this example, expect one, four and four workers. Only the last run should list any reused stages, seven through `build-skims`. The audit rejects identical timing records, including a copied folder. These checks cannot authenticate an execution history.
 
 The signature covers the model inputs and results. It excludes timing, provenance, notices and comparisons with observations that can change. A different seed or setting defines a different study. To review that kind of difference, use **Compare with a saved run** in the app.
 

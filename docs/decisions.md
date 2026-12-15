@@ -258,3 +258,4 @@ What changed from the starting plan in the project brief, and why. Newest entrie
 ## December 14, 2026
 
 188. **Verify each Windows installer against its expected executable.** Tauri writes a three-byte format identifier when it builds an installer. The verifier derives the expected hash from the portable executable and the known identifier for that installer. Any other byte change fails the check.
+189. **Read automatic worker selection in the repeatability audit.** The desktop app records zero for automatic selection. The independent check now accepts that setting and still rejects negative, fractional and Boolean values. A restarted Washington County run with one worker matched the original automatic run.

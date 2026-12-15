@@ -232,7 +232,8 @@ def check_replays(runs):
         timing_records.add(timing_id)
         timing = json.loads(raw)
         workers = timing["threads"]
-        require(type(workers) is int and workers > 0, "Invalid worker count")
+        # tm_run::RunOptions records the requested setting. Zero selects workers automatically.
+        require(type(workers) is int and workers >= 0, "Invalid worker count")
         stages = timing["timings"]["stages"]
         require(tuple(s["stage"] for s in stages) == STAGES, "Unexpected model stages or order")
         require(all(type(s["resumed"]) is bool for s in stages), "Invalid resumed stage flag")

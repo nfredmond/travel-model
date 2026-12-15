@@ -78,6 +78,10 @@ Convergence describes the stability of the calculation. It does not measure agre
 
 ### Repeatability
 
+The installed app completed Washington County with automatic worker selection. A second run used the portable ZIP and the same 106 cached files. The test stopped that process during the third iteration, opened the study again and finished with one worker. The app retained seven stages and two completed iterations. All 40 repeatable files matched byte for byte (112,846,369 bytes). Of 44 recorded files, only `timings.json` differed. Both runs produced the signature `a92f4843da8da900172ae3690e658dbc80fa459daa02a7b5bd5a970ca6cace27`.
+
+For this check, use the [audit script on main](https://github.com/nfredmond/travel-model/blob/main/reference/audit_region.py). The original v0.1.0 script rejects the desktop app’s automatic worker setting when comparing saved runs. This affects the separate Python check only.
+
 The two-state study used 142 source files from 23 publishers. The audit verified each file against its recorded checksum and found a year in every source record. The four-worker run produced the results signature `698c7149d3005cb31eafc24a987c58a6713af1a55c2dccf9219b9dd0b2102b5a`. Resuming the completed study with the county codes reversed or with one code repeated preserved all 40 repeatable files and the signature.
 
 In the preceding build, one worker and four workers produced byte-identical results for all 40 repeatable files. The current build sorts county codes in the summary, which changes the signature. All 37 input and result files matched the earlier four-worker run byte for byte.

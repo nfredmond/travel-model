@@ -596,6 +596,10 @@ class RegionalAuditTests(unittest.TestCase):
         self.assertEqual(answer["seed"], 77)
         self.assertEqual([run["threads"] for run in answer["runs"]], [1, 4, 4])
         self.assertEqual(answer["runs"][2]["resumed_stages"], list(audit.STAGES[:7]))
+        automatic = self.root / "automatic"
+        self.make_study(automatic, threads=0)
+        replay = audit.check_replays([automatic, restart])
+        self.assertEqual([run["threads"] for run in replay["runs"]], [0, 4])
         with self.assertRaisesRegex(ValueError, "at least two"):
             audit.check_replays([first])
         with self.assertRaisesRegex(ValueError, "timing record"):
@@ -607,6 +611,8 @@ class RegionalAuditTests(unittest.TestCase):
                 ("settings", {"key": "changed"}, "Different model settings"),
                 ("trips", {"trips": b"altered"}, "Different model inputs or results"),
                 ("workers", {"threads": True}, "worker count"),
+                ("negative", {"threads": -1}, "worker count"),
+                ("fraction", {"threads": 1.5}, "worker count"),
                 ("missing", {"timing_change": lambda t: t["timings"]["stages"].pop()}, "stages"),
                 ("order", {"timing_change": lambda t: t["timings"]["stages"].reverse()}, "stages"),
                 ("flag", {"timing_change": lambda t: t["timings"]["stages"][0].update(resumed=1)},
