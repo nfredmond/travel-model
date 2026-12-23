@@ -118,3 +118,9 @@ python -B -m unittest discover -s reference -p test_audit_region.py -v
 ```
 
 The two source trees, Python environments, generated fixtures, caches and per-run ledgers stay outside version control. The published model configuration files and their license texts live in [the donor pack](../packs/mtc-tm1/README.md).
+
+### Working files and repeated comparisons
+
+A development build records the SHA-256 and size of each working file used to reconstruct a comparison under `observation_inputs` in the original manifest. The independent `--feedback-state` audit checks these records against fixed paths and reports earlier builds without them as unverified for this step. A normal results audit still works on an archive without the working folder. The repeatable signature excludes working files and later observations.
+
+The development command `travel-model check --run FOLDER --offline --cache CACHE --pack packs/mtc-tm1` creates a separate folder under `exports/`. Keep the original manifest. Each comparison has a receipt in `comparison.json` with the original manifest hash, build identities, pack, model signature and checksums for its four files. The observations file records only the public data read for that comparison. An earlier study without working checksums also needs `--allow-unverified-work` and an explicit cache. This option cannot override a damaged output or a recorded working checksum mismatch. A partial export is incomplete. Repeat the command to create a fresh copy.

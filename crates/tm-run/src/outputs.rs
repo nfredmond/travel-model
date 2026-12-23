@@ -1457,17 +1457,19 @@ pub fn write_manifest(ctx: &RunContext<'_>) -> Result<String> {
 }
 
 /// Writes `manifest.json` for a run folder from the files in it, and
-/// returns the results hash. `travel-model check` calls it after it
-/// rewrites the reality check of a finished run: the files the hash covers
-/// are as they were, so the hash is too.
+/// returns the results hash. Only the model run creates this record.
+/// Later comparisons must never replace it.
 pub fn write_manifest_for(root: &std::path::Path) -> Result<String> {
     let status = run_status(root);
-    let (entries, results) = manifest_values(root)?;
+    let (entries, results) = manifest_values(root, false)?;
     publish_manifest(root, &status, &entries, &results)?;
     Ok(results)
 }
 
-fn manifest_values(root: &std::path::Path) -> Result<(Vec<serde_json::Value>, String)> {
+fn manifest_values(
+    root: &std::path::Path,
+    count_build: bool,
+) -> Result<(Vec<serde_json::Value>, String)> {
     let mut entries = Vec::new();
     let mut h = tm_data::sha256::Sha256::new();
     for rel in manifest_paths(root)? {
@@ -1477,7 +1479,11 @@ fn manifest_values(root: &std::path::Path) -> Result<(Vec<serde_json::Value>, St
         let mut entry =
             serde_json::json!({"path": rel, "sha256": sha, "bytes": size, "repeats": repeats});
         if repeats {
-            let hashed = hashed_sha256(&rel, &p, &sha)?;
+            let hashed = if count_build && rel == "run.json" {
+                None
+            } else {
+                hashed_sha256(&rel, &p, &sha)?
+            };
             h.update(rel.as_bytes());
             h.update(b"\0");
             h.update(hashed.as_ref().map_or(sha.as_str(), |(_, s)| s).as_bytes());
@@ -1504,7 +1510,8 @@ fn publish_manifest(
         &serde_json::json!({
             "model_status": status,
             "results_sha256": results,
-            "about": "results_sha256 covers every file marked repeats: what the model was given and what it produced (inputs/, results/, run.json, summary.json, README.txt). Those files must be identical for the same data and seed at any thread count. summary.json is counted without its reality_check entry (its checksum in that form is listed as sha256_without_reality_check), because that entry sets the model beside observed data. run.json is counted without its build and run_key values (its checksum in that form is listed as sha256_without_build): the build identity changes with any edit to the program's source, so leaving it out lets the hash show whether a change to the program changed the results. The build identity stays in run.json and in the run key, so a resumed run cannot mix versions of the program. Left out, with their own checksums listed: timings.json (the clock and the machine), provenance.json (when and how each dataset was downloaded), notices.json (some notices state the date a file was checked or what the cache held), and reality_check.json (observed data, which its publisher can revise, and which `travel-model check` can compute again for a finished run). The resume folder, exported maps and personal files outside inputs/ and results/ are not model outputs and are not listed.",
+            "observation_inputs": crate::check::observation_inputs(root)?,
+            "about": "results_sha256 covers every file marked repeats: what the model was given and what it produced (inputs/, results/, run.json, summary.json, README.txt). Those files must be identical for the same data and seed at any thread count. summary.json is counted without its reality_check entry (its checksum in that form is listed as sha256_without_reality_check), because that entry sets the model beside observed data. run.json is counted without its build and run_key values (its checksum in that form is listed as sha256_without_build): the build identity changes with any edit to the program's source, so leaving it out lets the hash show whether a change to the program changed the results. The build identity stays in run.json and in the run key, so a resumed run cannot mix versions of the program. Left out, with their own checksums listed: timings.json (the clock and the machine), provenance.json (when and how each dataset was downloaded), notices.json (some notices state the date a file was checked or what the cache held), and reality_check.json (observed data, which its publisher can revise, and which `travel-model check` can compute again for a finished run). The observation_inputs section checks the working files needed to repeat a comparison. It is separate from the results signature. Removing the work folder still allows verification of the model outputs. Later comparisons and personal files in exports/ are separate.",
             "files": entries,
         }),
     )
@@ -1522,15 +1529,32 @@ pub struct VerifiedRun {
 /// the checksums of varying files omitted from the repeatable signature.
 /// File names in the stored manifest are never used to select files to open.
 pub fn verify_saved_run(root: &std::path::Path) -> Result<VerifiedRun> {
+    verify_manifest(root, false).map(|(run, _, _)| run)
+}
+
+/// Refreshing an earlier run may explicitly allow the original rule that
+/// hashed all of run.json. Still recompute *every* entry and the signature.
+/// Return the exact manifest read so a caller can detect a concurrent change.
+pub(crate) fn verify_manifest(
+    root: &std::path::Path,
+    allow_old_rule: bool,
+) -> Result<(VerifiedRun, serde_json::Value, String)> {
     let path = root.join("manifest.json");
     let meta = std::fs::symlink_metadata(&path).map_err(|e| RunError::io(&path, e))?;
     crate::context::check_member(root, &path, &meta)?;
-    let manifest: serde_json::Value = crate::context::read_json(&path)?;
+    let bytes = crate::context::read_file(&path)?;
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|e| RunError::io(&path, e))?;
     let saved = manifest["files"]
         .as_array()
         .filter(|files| !files.is_empty())
         .ok_or_else(|| RunError::Usage("The run has no list of file checksums.".into()))?;
-    let (actual, signature) = manifest_values(root)?;
+    let old_rule = allow_old_rule
+        && manifest.get("observation_inputs").is_none()
+        && saved.iter().any(|entry| {
+            entry["path"] == "run.json" && entry.get("sha256_without_build").is_none()
+        });
+    let (actual, signature) = manifest_values(root, old_rule)?;
     let mut by_path = BTreeMap::new();
     for f in saved {
         let name = f["path"]
@@ -1596,10 +1620,14 @@ pub fn verify_saved_run(root: &std::path::Path) -> Result<VerifiedRun> {
             "The saved files do not agree on the model and its uncalibrated status.".into(),
         ));
     }
-    Ok(VerifiedRun {
-        files: actual.len(),
-        results_sha256: signature,
-    })
+    Ok((
+        VerifiedRun {
+            files: actual.len(),
+            results_sha256: signature,
+        },
+        manifest,
+        tm_data::sha256::sha256_hex(&bytes),
+    ))
 }
 
 /// The label a run folder's `run.json` holds, or [`MODEL_STATUS`] when it

@@ -31,8 +31,7 @@
 //! model inputs and results (it leaves the build identity out, so a code
 //! change that leaves results alone leaves the hash alone). The check also depends on observed data that no
 //! model input reads, that its publisher can revise, and that may not be
-//! reachable on the day of a run; and [`recompute`] may rewrite it for a
-//! finished run. So `reality_check.json` is listed in the manifest with its
+//! reachable on the day of a run. [`recompute`] preserves that original check. So `reality_check.json` is listed in the manifest with its
 //! own checksum and left out of the hash, and the hash covers `summary.json`
 //! with its `reality_check` entry removed ([`summary_without_digest`]).
 
@@ -64,6 +63,9 @@ use crate::outputs::member_key;
 use crate::regionbuild::RegionState;
 use crate::skims::PERIODS;
 use crate::{Result, RunError, Stage};
+
+mod refresh;
+pub(crate) use refresh::observation_inputs;
 
 /// The file at the top of a run folder that the app's results screen reads.
 pub const CHECK_FILE: &str = "reality_check.json";
@@ -1563,11 +1565,8 @@ pub struct CheckReport {
     pub digest: Digest,
     /// The run's results hash, which the check does not change.
     pub results_hash: String,
-    /// The hash `manifest.json` held before, when it held one.
-    pub results_hash_before: Option<String>,
-    /// Files the hash covers that differ from the checksums the earlier
-    /// manifest listed ([`hashed_files_changed`]); `None` without one.
-    pub changed_since_manifest: Option<Vec<String>>,
+    /// Earlier manifests did not record the working files used by the check.
+    pub working_files_verified: bool,
 }
 
 fn not_a_run(dir: &Path, lacks: &str) -> RunError {
@@ -1696,12 +1695,29 @@ pub fn read_saved_model(
     Ok((model, region))
 }
 
-/// Computes the reality check for a finished run folder without running the
-/// model ([`read_saved_model`]), and writes `reality_check.json`, the
-/// digest in `summary.json`, the check's notices and data sources, and the
-/// manifest. The results hash stays as it was.
+/// Compare a finished study against the current observations in a new
+/// export. Never rewrite the original study or bless edited files.
 pub fn recompute(opts: &CheckOptions, progress: &mut dyn FnMut(&str)) -> Result<CheckReport> {
+    repeat_check(opts, false, progress)
+}
+
+/// Opt in to an explicitly unverified reconstruction of a legacy run.
+/// Still require the original outputs to pass full manifest verification.
+pub fn recompute_legacy(
+    opts: &CheckOptions,
+    progress: &mut dyn FnMut(&str),
+) -> Result<CheckReport> {
+    repeat_check(opts, true, progress)
+}
+
+fn repeat_check(
+    opts: &CheckOptions,
+    legacy: bool,
+    progress: &mut dyn FnMut(&str),
+) -> Result<CheckReport> {
     let dir = &opts.run_dir;
+    progress("verifying the saved study and reconstruction files");
+    let evidence = refresh::Evidence::read(opts, legacy)?;
     let (model, region) = read_saved_model(dir, &opts.pack_dir, progress)?;
     let paths = crate::context::RunPaths::new(dir);
     let summary_file = dir.join("summary.json");
@@ -1721,6 +1737,18 @@ pub fn recompute(opts: &CheckOptions, progress: &mut dyn FnMut(&str)) -> Result<
                 ))
             })?,
     };
+    // A cache in the run could change the evidence during a download.
+    let canonical = |p: &Path| p.canonicalize().map_err(|e| RunError::io(p, e));
+    let study = canonical(dir)?;
+    let parent = cache_dir
+        .ancestors()
+        .find(|p| p.exists())
+        .unwrap_or_else(|| Path::new("."));
+    if canonical(parent)?.starts_with(&study) {
+        return Err(RunError::Usage(
+            "Choose a public data cache outside the study folder.".into(),
+        ));
+    }
     let session = |mode: NetworkMode| -> Result<DataSession> {
         let mut o = SessionOptions::new(&cache_dir);
         o.mode = mode;
@@ -1782,6 +1810,14 @@ pub fn recompute(opts: &CheckOptions, progress: &mut dyn FnMut(&str)) -> Result<
     if used.vehicles {
         crate::vehicles::note_check(&mut rc, &model, &observed, &paths.results)?;
     }
+    if !evidence.verified_work {
+        let warning = "Unverified reconstruction. The earlier study did not record checksums for its working files.";
+        rc.model_label = format!("{warning} {}", rc.model_label);
+        for c in &mut rc.comparisons {
+            c.model_label = rc.model_label.clone();
+        }
+        notices.push(RunNotice::warning(stage.id(), "reality-check", warning));
+    }
     for n in gap_notices(&rc, &observed) {
         notices.push(RunNotice::warning(stage.id(), "reality-check", n));
     }
@@ -1796,37 +1832,20 @@ pub fn recompute(opts: &CheckOptions, progress: &mut dyn FnMut(&str)) -> Result<
         ),
     ));
 
-    // Write: the check, the digest, the notices, the sources, the manifest.
-    let d = digest(&rc);
-    write_check_file(dir, &rc)?;
-    let text =
-        std::fs::read_to_string(&summary_file).map_err(|e| RunError::io(&summary_file, e))?;
-    write_file(&summary_file, summary_with_digest(&text, &d)?)?;
-    replace_check_notices(&dir.join("notices.json"), notices)?;
-    let ledger_file = paths.work.join("ledger.json");
-    let mut all: tm_data::Ledger = if ledger_file.is_file() {
-        read_json(&ledger_file)?
-    } else {
-        tm_data::Ledger::default()
-    };
-    all.merge(ledger);
-    write_json(&ledger_file, &all)?;
-    write_json(
-        &dir.join("provenance.json"),
-        &crate::outputs::provenance_json(&all, &crate::outputs::run_status(dir)),
-    )?;
-    let results_hash_before = read_json::<serde_json::Value>(&dir.join("manifest.json"))
-        .ok()
-        .and_then(|m| m["results_sha256"].as_str().map(str::to_string));
-    let changed_since_manifest = hashed_files_changed(dir)?;
-    let results_hash = crate::outputs::write_manifest_for(dir)?;
+    let digest = digest(&rc);
+    progress("verifying the study again before exporting the comparison");
+    if evidence != refresh::Evidence::read(opts, legacy)? {
+        return Err(RunError::Usage(
+            "The study changed during the comparison. No report was exported.".into(),
+        ));
+    }
+    let check_file = evidence.publish(dir, &rc, &digest, &notices, &ledger)?;
     Ok(CheckReport {
-        check_file: dir.join(CHECK_FILE),
+        check_file,
         cache_dir,
-        digest: d,
-        results_hash,
-        results_hash_before,
-        changed_since_manifest,
+        digest,
+        results_hash: evidence.results,
+        working_files_verified: evidence.verified_work,
     })
 }
 
@@ -1893,30 +1912,6 @@ pub fn hashed_files_changed(dir: &Path) -> Result<Option<Vec<String>>> {
         }
     }
     Ok(Some(changed))
-}
-
-/// Replaces the reality check's notices in a run folder's `notices.json`
-/// (topics `reality-check` and `reality-check-data`) with new ones, and
-/// keeps every other notice as it is.
-fn replace_check_notices(path: &Path, new: Vec<RunNotice>) -> Result<()> {
-    let mut kept: Vec<RunNotice> = if path.is_file() {
-        let v: serde_json::Value = read_json(path)?;
-        serde_json::from_value(v["notices"].clone()).map_err(|e| RunError::io(path, e))?
-    } else {
-        Vec::new()
-    };
-    kept.retain(|n| !n.topic.starts_with("reality-check"));
-    for n in new {
-        // Listed once, as the run lists a notice two stages raise.
-        if !kept
-            .iter()
-            .any(|k| k.topic == n.topic && k.message == n.message)
-        {
-            kept.push(n);
-        }
-    }
-    let status = crate::outputs::run_status(path.parent().unwrap_or(Path::new(".")));
-    write_json(path, &crate::outputs::notices_json(&kept, &status))
 }
 
 #[cfg(test)]

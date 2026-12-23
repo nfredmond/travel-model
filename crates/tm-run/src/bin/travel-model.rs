@@ -14,6 +14,7 @@ travel-model: a regional travel model built from public data
 USAGE
   travel-model run --county FIPS [--county FIPS ...] --out FOLDER [options]
   travel-model check --run FOLDER [--cache FOLDER] [--pack FOLDER] [--offline]
+                     [--allow-unverified-work]
   travel-model verify --run FOLDER  (read-only file and results signature check)
   travel-model plan --county FIPS [--county FIPS ...] [--cache FOLDER] [--offline] [--json]
   travel-model counties TEXT [--cache FOLDER] [--offline]
@@ -123,7 +124,11 @@ REALITY CHECK
   model to incorporate new inputs. NTD affects the comparison alone.
   `travel-model check` computes the check again for a finished run folder
   without running the model: after missing data has become available, or
-  with a newer version of the program.
+  with a newer version of the program. Each comparison goes in a new
+  exports/check-* folder. The original evidence and manifest stay unchanged.
+  --allow-unverified-work  for older runs without checksums of working files,
+                       label the reconstruction unverified (requires --cache).
+                       Saved results must still pass their original checks.
   --run FOLDER         the finished run folder
   --cache FOLDER       public data cache (default: the cache the run used)
   --pack FOLDER        the model pack the run used (default as for `run`)
@@ -666,6 +671,7 @@ fn cmd_verify(mut a: Args) -> ExitCode {
 }
 
 fn cmd_check(mut a: Args) -> ExitCode {
+    let legacy = a.flag("--allow-unverified-work");
     let parsed = (|| -> Result<tm_run::check::CheckOptions, String> {
         let run_dir = a
             .value("--run")?
@@ -695,34 +701,27 @@ fn cmd_check(mut a: Args) -> ExitCode {
         let el = t0.elapsed().as_secs();
         eprintln!("[{:02}:{:02}:{:02}] {m}", el / 3600, el / 60 % 60, el % 60);
     };
-    match tm_run::check::recompute(&opts, &mut progress) {
+    let compare = if legacy {
+        tm_run::check::recompute_legacy
+    } else {
+        tm_run::check::recompute
+    };
+    match compare(&opts, &mut progress) {
         Ok(r) => {
             eprintln!(
                 "Reality check written: {}\nData cache: {}",
                 r.check_file.display(),
                 r.cache_dir.display()
             );
-            let changed = r.changed_since_manifest.as_deref().unwrap_or_default();
-            match &r.results_hash_before {
-                Some(b) if *b == r.results_hash => eprintln!(
-                    "Results SHA-256: {} (as before; the check is not part of it)",
-                    r.results_hash
-                ),
-                Some(b) if r.changed_since_manifest.is_some() && changed.is_empty() => eprintln!(
-                    "Results SHA-256: {} (the manifest held {b}, figured under an earlier rule for what the hash covers: earlier versions counted the build identity in run.json. Every file the hash covers is as that manifest listed it)",
-                    r.results_hash
-                ),
-                Some(b) if !changed.is_empty() => eprintln!(
-                    "Results SHA-256: {} (the manifest held {b}; files the hash covers have changed since the run: {})",
-                    r.results_hash,
-                    changed.join(", ")
-                ),
-                Some(b) => eprintln!(
-                    "Results SHA-256: {} (the manifest held {b} and lists no files to compare)",
-                    r.results_hash
-                ),
-                None => eprintln!("Results SHA-256: {}", r.results_hash),
+            if !r.working_files_verified {
+                eprintln!(
+                    "Unverified reconstruction. The earlier study did not checksum its working files."
+                );
             }
+            eprintln!(
+                "Original results SHA-256: {} (study unchanged)",
+                r.results_hash
+            );
             for line in tm_run::check::digest_text(&r.digest) {
                 eprintln!("{line}");
             }

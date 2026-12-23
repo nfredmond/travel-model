@@ -522,6 +522,28 @@ class RegionalAuditTests(unittest.TestCase):
         (self.root / "inputs").mkdir()
         (self.root / "inputs" / "data.csv").write_bytes(b"zone\n1\n")
 
+    def test_reconstruction_inventory_is_optional_for_archives_but_exact_when_present(self):
+        _, _, _, manifest, path = self.make_study(self.root)
+        self.assertFalse(audit.check_observation_inputs(self.root)["verified"])
+        files = {}
+        for rel in ("work/state/zones.json", "work/state/network.json", "work/feedback/state.json",
+                    "work/resume.json", "work/state/fetch.json"):
+            file = self.root / rel
+            file.parent.mkdir(exist_ok=True, parents=True)
+            file.write_bytes(b"{}")
+            files[rel] = {"bytes": 2, "sha256": hashlib.sha256(b"{}").hexdigest()}
+        write_json(path, dict(manifest, observation_inputs=files))
+        self.assertEqual(audit.check_observation_inputs(self.root), {"verified": True, "files": 5})
+        extra = self.root / "work/state/external.json"
+        extra.write_bytes(b"{}")
+        with self.assertRaisesRegex(ValueError, "Unrecorded"):
+            audit.check_observation_inputs(self.root)
+        extra.unlink()
+        file.write_bytes(b"[]")
+        with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+            audit.check_observation_inputs(self.root)
+        self.assertEqual(audit.check_manifest(self.root), manifest["results_sha256"])
+
     def test_projection_retains_raw_number_text_and_nested_fields(self):
         file = self.root / "run.json"
         # Re-serializing this JSON in Python changes the exponent spelling.

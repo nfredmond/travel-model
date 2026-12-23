@@ -206,6 +206,33 @@ def check_manifest(run):
     return digest.hexdigest()
 
 
+def check_observation_inputs(run):
+    """Independently verify the working files needed to rebuild observations."""
+    saved = read_json(run / "manifest.json")
+    if "observation_inputs" not in saved:
+        return {"verified": False, "reason": "The earlier build did not record these checksums."}
+    records = saved["observation_inputs"]
+    required = {"work/state/zones.json", "work/state/network.json", "work/feedback/state.json",
+                "work/resume.json", "work/state/fetch.json"}
+    optional = {"work/state/external.json"}
+    require(isinstance(records, dict) and required <= records.keys() <= required | optional,
+            "Incomplete or unexpected observation reconstruction inventory")
+    for rel in sorted(required | optional):
+        file = run / rel
+        require(file.resolve() == run.resolve() / rel and not file.is_symlink(),
+                f"Redirected reconstruction file {rel}")
+        if rel not in records:
+            require(not file.exists(), f"Unrecorded reconstruction file {rel}")
+            continue
+        item = records[rel]
+        require(isinstance(item, dict) and set(item) == {"bytes", "sha256"} and
+                type(item["bytes"]) is int, f"Malformed reconstruction record for {rel}")
+        require(file.is_file(), f"Missing reconstruction file {rel}")
+        checked_path(run, rel, item["sha256"])
+        equal(file.stat().st_size, item["bytes"], rel, exact=True)
+    return {"verified": True, "files": len(records)}
+
+
 def check_replays(runs):
     """Check each saved result independently before calling it a repeat."""
     require(len(runs) >= 2, "A repeat check needs at least two run folders")
@@ -1185,6 +1212,7 @@ def main():
     if replays:
         findings["repeatability"] = replays
     if args.feedback_state:
+        findings["observation_inputs"] = check_observation_inputs(run)
         findings["feedback_state"] = check_feedback_state(run, summary)
     if args.pack:
         findings["model_pack"] = check_pack(run, args.pack)

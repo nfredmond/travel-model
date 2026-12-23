@@ -3,9 +3,7 @@
 //! a run leaves in `work/`, final tables of three households, and a data
 //! cache that holds no observed data.
 //!
-//! The command reads only that folder and the cache. It must write the
-//! check, put its digest into `summary.json`, replace the check's notices,
-//! and leave the results hash as it was.
+//! The original study must stay intact, including when a comparison fails.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -15,9 +13,7 @@ use tm_data::osm::{OsmNetworkData, OsmNode, OsmSource, OsmWay, PbfHeader, comput
 use tm_data::region::LonLat;
 use tm_roadnet::{BuildOptions, RoadNetwork, build_network};
 use tm_run::assign::PeriodVolumes;
-use tm_run::check::{
-    CHECK_FILE, CheckOptions, SUMMARY_KEY, read_saved_model, recompute, summary_without_digest,
-};
+use tm_run::check::{CHECK_FILE, CheckOptions, read_saved_model, recompute, recompute_legacy};
 use tm_run::demand::Batching;
 use tm_run::feedback::{IterationRecord, PeriodAssignmentRecord};
 use tm_run::skims::PERIODS;
@@ -201,6 +197,7 @@ fn toy_run(name: &str, finished: bool) -> (PathBuf, PathBuf) {
         &dir.join("run.json"),
         pretty(&serde_json::json!({
             "program": "travel-model",
+            "model_status": tm_run::MODEL_STATUS,
             "counties": ["50007"],
             "seed": 1,
             "model_pack": {
@@ -218,6 +215,16 @@ fn toy_run(name: &str, finished: bool) -> (PathBuf, PathBuf) {
         })),
     );
     write(&dir.join("README.txt"), "a run\n");
+    for name in [
+        "timings.json",
+        "provenance.json",
+        "inputs/zones.geojson",
+        "results/link_volumes.csv",
+        "results/link_volumes.geojson",
+        "results/zone_summary.csv",
+    ] {
+        write(&dir.join(name), "{}\n");
+    }
     write(
         &dir.join("notices.json"),
         pretty(&serde_json::json!({
@@ -335,6 +342,71 @@ fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
+#[test]
+fn changed_or_untracked_evidence_cannot_be_resealed() {
+    for (case, file) in [
+        ("result", "results/trips.csv"),
+        ("new-input", "inputs/new.csv"),
+        ("observation", "provenance.json"),
+        ("network", "work/state/network.json"),
+        ("feedback", "work/feedback/state.json"),
+        ("cache", "work/resume.json"),
+    ] {
+        let (dir, _) = toy_run(case, true);
+        tm_run::outputs::write_manifest_for(&dir).unwrap();
+        let path = dir.join(file);
+        let mut bytes = std::fs::read(&path).unwrap_or_default();
+        bytes.push(b'\n');
+        write(&path, bytes);
+        let before = tm_run::context::folder_digest(&dir).unwrap();
+        let opts = CheckOptions {
+            run_dir: dir.clone(),
+            cache_dir: None,
+            pack_dir: pack_dir(),
+            offline: true,
+        };
+        let mut messages = Vec::new();
+        let result = recompute(&opts, &mut |m| messages.push(m.to_owned()));
+        assert!(result.is_err(), "accepted a change to {file}");
+        assert!(
+            messages.iter().all(|m| !m.contains("cache")),
+            "{messages:?}"
+        );
+        assert_eq!(
+            tm_run::context::folder_digest(&dir).unwrap(),
+            before,
+            "{file}"
+        );
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn refresh_detects_a_change_during_comparison() {
+    let (dir, _) = toy_run("during", true);
+    tm_run::outputs::write_manifest_for(&dir).unwrap();
+    let original = read(&dir.join("manifest.json"));
+    let opts = CheckOptions {
+        run_dir: dir.clone(),
+        cache_dir: None,
+        pack_dir: pack_dir(),
+        offline: true,
+    };
+    let mut changed = false;
+    let result = recompute(&opts, &mut |msg| {
+        if msg.contains("comparing the model") {
+            write(&dir.join("results/zone_summary.csv"), "different\n");
+            changed = true;
+        }
+    });
+    assert!(changed);
+    assert!(result.is_err(), "accepted changed results");
+    assert_eq!(read(&dir.join("manifest.json")), original);
+    assert!(!dir.join(CHECK_FILE).exists());
+    assert!(!dir.join("exports").exists());
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
+
 fn json(path: &Path) -> serde_json::Value {
     serde_json::from_str(&read(path)).unwrap()
 }
@@ -342,6 +414,7 @@ fn json(path: &Path) -> serde_json::Value {
 #[test]
 fn check_computes_the_check_for_a_finished_run_and_leaves_the_hash() {
     let (dir, cache) = toy_run("finished", true);
+    write(&dir.join(CHECK_FILE), "{\"original\":true}\n");
     let summary_before = read(&dir.join("summary.json"));
     let hash_before = tm_run::outputs::write_manifest_for(&dir).unwrap();
     // A planner can save PNGs and keep notes before repeating the check.
@@ -357,6 +430,7 @@ fn check_computes_the_check_for_a_finished_run_and_leaves_the_hash() {
         pack_dir: pack_dir(),
         offline: true,
     };
+    let original = read(&dir.join("manifest.json"));
     let mut steps = Vec::new();
     let report = recompute(&opts, &mut |m| steps.push(m.to_string())).unwrap();
     assert!(
@@ -364,11 +438,15 @@ fn check_computes_the_check_for_a_finished_run_and_leaves_the_hash() {
         "{steps:?}"
     );
     assert_eq!(report.cache_dir, cache);
-    assert_eq!(report.check_file, dir.join(CHECK_FILE));
+    let export = report.check_file.parent().unwrap();
+    assert!(export.starts_with(dir.join("exports")));
+    assert!(report.working_files_verified);
+    assert_eq!(json(&dir.join(CHECK_FILE))["original"], true);
+    assert_eq!(read(&dir.join("manifest.json")), original);
 
     // The check: the cache holds no observed data, so every comparison is
     // listed as not made, each with why. Nothing stopped.
-    let rc = json(&dir.join(CHECK_FILE));
+    let rc = json(&report.check_file);
     assert_eq!(rc["comparisons"].as_array().unwrap().len(), 0);
     let not_run = rc["not_run"].as_array().unwrap();
     assert_eq!(not_run.len(), 7);
@@ -388,24 +466,34 @@ fn check_computes_the_check_for_a_finished_run_and_leaves_the_hash() {
             .starts_with("Uncalibrated model")
     );
 
-    // The digest is in summary.json, and the rest of the file is the same
-    // bytes as before.
-    let summary_after = read(&dir.join("summary.json"));
-    assert_ne!(summary_after, summary_before);
-    assert_eq!(summary_without_digest(&summary_after), summary_before);
-    let digest = &json(&dir.join("summary.json"))[SUMMARY_KEY];
+    assert_eq!(read(&dir.join("summary.json")), summary_before);
+    let digest = json(&export.join("digest.json"));
     assert_eq!(digest["file"], CHECK_FILE);
     assert_eq!(digest["not_run"].as_array().unwrap().len(), 7);
     assert_eq!(report.digest.not_run.len(), 7);
-
-    // The results hash is as it was, and the manifest lists the check
-    // outside it.
     assert_eq!(report.results_hash, hash_before);
+    let receipt = json(&export.join("comparison.json"));
+    assert_eq!(receipt["results_sha256"], hash_before);
     assert_eq!(
-        report.results_hash_before.as_deref(),
-        Some(hash_before.as_str())
+        receipt["original_manifest_sha256"],
+        tm_data::sha256::sha256_hex(original.as_bytes())
     );
-    assert_eq!(report.changed_since_manifest, Some(Vec::new()));
+    assert_eq!(receipt["working_files_verified"], true);
+    assert_eq!(receipt["files"].as_array().unwrap().len(), 4);
+    for entry in receipt["files"].as_array().unwrap() {
+        let path = export.join(entry["path"].as_str().unwrap());
+        let (hash, bytes) = tm_data::sha256::sha256_file(&path).unwrap();
+        assert_eq!(entry["sha256"], hash);
+        assert_eq!(entry["bytes"], bytes);
+    }
+    assert!(!dir.join("work/ledger.json").exists());
+    assert_eq!(read(&dir.join("provenance.json")), "{}\n");
+    assert_eq!(
+        tm_run::outputs::verify_saved_run(&dir)
+            .unwrap()
+            .results_sha256,
+        hash_before
+    );
     let manifest = json(&dir.join("manifest.json"));
     assert_eq!(manifest["results_sha256"], hash_before.as_str());
     assert!(manifest["files"].as_array().unwrap().iter().all(|e| {
@@ -422,15 +510,15 @@ fn check_computes_the_check_for_a_finished_run_and_leaves_the_hash() {
         .expect("the check is listed in the manifest");
     assert_eq!(listed["repeats"], false);
 
-    // Notices: the run's own are kept, the earlier check's notice is
-    // replaced, and each comparison not made has one.
-    let notices = json(&dir.join("notices.json"));
+    // The comparison has its own notices. The original keeps both of its notices.
+    assert_eq!(json(&dir.join("notices.json"))["count"], 2);
+    let notices = json(&export.join("notices.json"));
     let list = notices["notices"].as_array().unwrap();
     let messages: Vec<&str> = list
         .iter()
         .map(|n| n["message"].as_str().unwrap())
         .collect();
-    assert!(messages.contains(&"2 zones."), "{messages:?}");
+    assert!(!messages.contains(&"2 zones."), "{messages:?}");
     assert!(!messages.contains(&"An earlier check."), "{messages:?}");
     let about_check: Vec<&&str> = messages
         .iter()
@@ -446,27 +534,26 @@ fn check_computes_the_check_for_a_finished_run_and_leaves_the_hash() {
     assert_eq!(notices["count"], list.len());
     assert_eq!(notices["warnings"], 7);
 
-    // Again: the same files, byte for byte.
-    let before: Vec<String> = [CHECK_FILE, "summary.json", "notices.json", "manifest.json"]
-        .iter()
-        .map(|f| read(&dir.join(f)))
-        .collect();
-    recompute(&opts, &mut |_| {}).unwrap();
-    let after: Vec<String> = [CHECK_FILE, "summary.json", "notices.json", "manifest.json"]
-        .iter()
-        .map(|f| read(&dir.join(f)))
-        .collect();
-    assert_eq!(after, before);
-    std::fs::remove_dir_all(dir.parent().unwrap()).ok();
+    let again = recompute(&opts, &mut |_| {}).unwrap();
+    assert_ne!(report.check_file, again.check_file);
+    for file in [
+        CHECK_FILE,
+        "digest.json",
+        "notices.json",
+        "observations.json",
+    ] {
+        assert_eq!(
+            read(&export.join(file)),
+            read(&again.check_file.parent().unwrap().join(file))
+        );
+    }
+    assert_eq!(read(&dir.join("manifest.json")), original);
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
 }
 
-/// A manifest written under the earlier rule (run.json hashed whole) holds
-/// another results hash, though no file changed; the command can tell that
-/// apart from a changed result.
 #[test]
-fn check_tells_an_earlier_hash_rule_from_a_changed_result() {
-    let (dir, _) = toy_run("old-rule", true);
-    // The run.json of an earlier build, and its manifest with another hash.
+fn legacy_export_needs_an_explicit_cache_and_a_real_original_signature() {
+    let (dir, cache) = toy_run("old-rule", true);
     let run_json = dir.join("run.json");
     let mut record = json(&run_json);
     record["build"] = serde_json::json!("1aac3f8a1072684f2831d70308a825ae");
@@ -475,37 +562,78 @@ fn check_tells_an_earlier_hash_rule_from_a_changed_result() {
     let hash = tm_run::outputs::write_manifest_for(&dir).unwrap();
     let manifest = dir.join("manifest.json");
     let mut m = json(&manifest);
-    m["results_sha256"] = serde_json::json!("an earlier rule's hash");
-    write(&manifest, pretty(&m));
-    let opts = CheckOptions {
+    m.as_object_mut().unwrap().remove("observation_inputs");
+    let mut h = tm_data::sha256::Sha256::new();
+    for row in m["files"].as_array_mut().unwrap() {
+        if row["repeats"] != true {
+            continue;
+        }
+        row.as_object_mut().unwrap().remove("sha256_without_build");
+        let digest = row
+            .get("sha256_without_reality_check")
+            .unwrap_or(&row["sha256"]);
+        h.update(
+            format!(
+                "{}\0{}\n",
+                row["path"].as_str().unwrap(),
+                digest.as_str().unwrap()
+            )
+            .as_bytes(),
+        );
+    }
+    let old = h.finalize_hex();
+    assert_ne!(old, hash);
+    m["results_sha256"] = serde_json::json!(old);
+    let original = pretty(&m);
+    write(&manifest, &original);
+    let mut opts = CheckOptions {
         run_dir: dir.clone(),
         cache_dir: None,
         pack_dir: pack_dir(),
         offline: true,
     };
-    let report = recompute(&opts, &mut |_| {}).unwrap();
-    assert_eq!(report.results_hash, hash);
-    assert_eq!(
-        report.results_hash_before.as_deref(),
-        Some("an earlier rule's hash")
+    assert!(recompute_legacy(&opts, &mut |_| {}).is_err());
+    opts.cache_dir = Some(cache);
+    assert!(recompute(&opts, &mut |_| {}).is_err());
+    assert!(tm_run::outputs::verify_saved_run(&dir).is_err());
+    let report = recompute_legacy(&opts, &mut |_| {}).unwrap();
+    assert_eq!(report.results_hash, old);
+    assert!(!report.working_files_verified);
+    assert!(
+        report
+            .digest
+            .model_label
+            .contains("Unverified reconstruction")
     );
-    assert_eq!(report.changed_since_manifest, Some(Vec::new()));
-    // A changed result, and a hashed file the manifest does not list.
-    write(
-        &dir.join("results").join("trips.csv"),
-        "trip_id,household_id,tour_id,trip_mode,model_status\n1,1,100,WALK_LOC,x\n2,1,100,WALK_LOC,x\n3,2,200,DRIVEALONEFREE,x\n4,2,200,DRIVEALONEFREE,y\n",
-    );
-    write(&dir.join("inputs").join("new.csv"), "a\n1\n");
-    let report = recompute(&opts, &mut |_| {}).unwrap();
-    assert_ne!(report.results_hash, hash);
-    assert_eq!(
-        report.changed_since_manifest,
-        Some(vec![
-            "results/trips.csv".to_string(),
-            "inputs/new.csv".to_string()
-        ])
-    );
-    std::fs::remove_dir_all(dir.parent().unwrap()).ok();
+    assert_eq!(read(&manifest), original);
+
+    m["results_sha256"] = serde_json::json!("an earlier rule's hash");
+    write(&manifest, pretty(&m));
+    assert!(recompute_legacy(&opts, &mut |_| {}).is_err());
+    write(&manifest, original);
+    write(&dir.join("results/trips.csv"), "changed input");
+    assert!(recompute_legacy(&opts, &mut |_| {}).is_err());
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn missing_manifest_or_unusable_export_path_never_replaces_evidence() {
+    let (dir, cache) = toy_run("failed-export", true);
+    let opts = CheckOptions {
+        run_dir: dir.clone(),
+        cache_dir: Some(cache),
+        pack_dir: pack_dir(),
+        offline: true,
+    };
+    let before = tm_run::context::folder_digest(&dir).unwrap();
+    assert!(recompute_legacy(&opts, &mut |_| {}).is_err());
+    assert_eq!(before, tm_run::context::folder_digest(&dir).unwrap());
+    tm_run::outputs::write_manifest_for(&dir).unwrap();
+    write(&dir.join("exports"), "user file");
+    let before = tm_run::context::folder_digest(&dir).unwrap();
+    assert!(recompute(&opts, &mut |_| {}).is_err());
+    assert_eq!(before, tm_run::context::folder_digest(&dir).unwrap());
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
 }
 
 /// The commute comparisons read the AM drive time at the congested link
@@ -580,6 +708,7 @@ fn the_commute_matrix_is_the_congested_am_skim_of_the_averaged_volumes() {
 #[test]
 fn check_refuses_a_run_whose_loop_did_not_finish() {
     let (dir, _) = toy_run("unfinished", false);
+    tm_run::outputs::write_manifest_for(&dir).unwrap();
     let opts = CheckOptions {
         run_dir: dir.clone(),
         cache_dir: None,
