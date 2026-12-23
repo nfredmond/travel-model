@@ -4,7 +4,8 @@
 #            workspace, with the reference fixtures the parity tests need.
 #   desktop: the Tauri desktop shell in apps/desktop (its own Cargo workspace):
 #            type check, rustfmt, clippy, unit tests, a release build of the
-#            app binary, and its --self-test.
+#            app binary, and its --self-test. Repository pushes and release
+#            checks also exercise both installers on the disposable runner.
 #
 # Third-party actions are pinned to full commit SHAs; the comment after each
 # SHA is the release tag it was resolved from.
@@ -100,6 +101,9 @@ jobs:
         with:
           python-version: '3.13'
 
+      - name: Test independent saved-study and comparison audits
+        run: python -B -m unittest discover -s reference -p "test_audit*.py"
+
       - name: Install uv
         if: steps.fixtures.outputs.cache-hit != 'true'
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
@@ -124,6 +128,8 @@ jobs:
     name: Desktop app (build check)
     runs-on: windows-latest
     timeout-minutes: 120
+    env:
+      CHECK_UPGRADES: ${{ github.repository == 'nfredmond/travel-model' && (github.event_name == 'push' || inputs.rebuild == true) }}
     defaults:
       run:
         shell: pwsh
@@ -168,6 +174,9 @@ jobs:
       - name: Type check and build the front end
         run: pnpm build
 
+      - name: Check website downloads, evidence and map controls
+        run: node --test ../../scripts/test-site.mjs
+
       - name: Test result diagnostics and bundled notices
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -188,8 +197,16 @@ jobs:
         working-directory: apps/desktop/src-tauri
         run: cargo test --locked
 
-      - name: Release build of the app binary (no installers)
-        run: ./scripts/build-release.ps1 -NoBundle
+      - name: Release build of the app
+        run: ./scripts/build-release.ps1 -NoBundle:($env:CHECK_UPGRADES -ne 'true')
 
       - name: Self-test the app binary
         run: ./scripts/self-test.ps1 -Exe src-tauri/target/release/travel-model.exe
+
+      - name: Verify clean Windows installs and upgrades from 0.1.0
+        if: env.CHECK_UPGRADES == 'true'
+        timeout-minutes: 15
+        run: |
+          $assets = Join-Path $env:RUNNER_TEMP 'upgrade-assets'
+          ./scripts/package-release.ps1 -OutputDir $assets
+          ./scripts/test-upgrade.ps1 -Assets $assets

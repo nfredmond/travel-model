@@ -1,4 +1,4 @@
-Travel Model
+Travel Model 0.2.0 development preview
 A first weekday model for a US study area
 Windows 11, 64-bit
 
@@ -59,10 +59,32 @@ using any estimate in a transportation decision.
    choose Compare with a saved run. Check the seed, sources, model
    settings and convergence of both runs before interpreting changes.
 
+6. Check local evidence
+
+   Check the job flows across the boundary in Reality check. If you
+   adjusted constants, read the final fit after traffic feedback.
+   Missing targets cannot show agreement. Targets used to adjust the
+   model cannot serve as independent tests of its accuracy.
+
+   In Local counts, review the CSV example before adding observations.
+   Use complete 24-hour weekday counts. Check the road, direction and
+   date at every site. Set aside whole corridors before selecting a
+   model. Save the dated observation file and its checksum separately.
+   Compare only after reviewing the roles. The full JSON report
+   includes the reserved observations. Each GeoJSON map has one role.
+   Both go to exports in the run folder. Review data rights first.
+
+   In Overview, Compare adjustment across random seeds needs at least
+   two seeds and two finished runs per seed. A better match in total
+   miles can hide a larger error on individual roads.
+
    Review Data sources and About this model before sharing a result.
    Record the study area, seed, data years, limitations and model status.
    Open the run folder to find the tables and maps. About lists local
    storage locations. Keep a copy of the run and its matching data.
+
+   Finish interrupted runs in the build that started them. Keep a
+   backup of the old app, matching pack and cache before upgrading.
 
 The app uses methods from ActivitySim 1.6.0 and AequilibraE 1.7.2.
 See About for the tested cases and THIRD-PARTY-NOTICES.md for credits.

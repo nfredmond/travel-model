@@ -1167,7 +1167,7 @@ dependencies = [
 
 [[package]]
 name = "tm-abm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "saphyr-parser",
  "serde",
@@ -1181,7 +1181,7 @@ dependencies = [
 
 [[package]]
 name = "tm-check"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "csv",
  "libm",
@@ -1195,7 +1195,7 @@ dependencies = [
 
 [[package]]
 name = "tm-choice"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "tm-core",
@@ -1204,7 +1204,7 @@ dependencies = [
 
 [[package]]
 name = "tm-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libm",
  "tm-parity",
@@ -1212,7 +1212,7 @@ dependencies = [
 
 [[package]]
 name = "tm-data"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "csv",
  "flate2",
@@ -1227,7 +1227,7 @@ dependencies = [
 
 [[package]]
 name = "tm-expr"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "tm-core",
@@ -1237,7 +1237,7 @@ dependencies = [
 
 [[package]]
 name = "tm-net"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libm",
  "tm-core",
@@ -1246,7 +1246,7 @@ dependencies = [
 
 [[package]]
 name = "tm-parity"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -1259,7 +1259,7 @@ dependencies = [
 
 [[package]]
 name = "tm-roadnet"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "csv",
  "libm",
@@ -1272,7 +1272,7 @@ dependencies = [
 
 [[package]]
 name = "tm-run"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "csv",
  "serde",
@@ -1291,7 +1291,7 @@ dependencies = [
 
 [[package]]
 name = "tm-synth"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1302,7 +1302,7 @@ dependencies = [
 
 [[package]]
 name = "tm-timetable"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "tm-core",
@@ -1311,7 +1311,7 @@ dependencies = [
 
 [[package]]
 name = "tm-transit"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libm",
  "serde",
@@ -1323,7 +1323,7 @@ dependencies = [
 
 [[package]]
 name = "tm-zones"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libm",
  "serde",

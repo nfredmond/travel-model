@@ -189,7 +189,7 @@ jobs:
           $files = @(Get-ChildItem $env:ASSETS_DIR -File | ForEach-Object FullName)
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           @"
-          Build $env:TAG of $env:PRODUCT_NAME for Windows 11 (x64).
+          Development preview of $env:PRODUCT_NAME $env:TAG for Windows 11 (x64).
 
           Start with the setup program for your Windows account. Choose a county, review the public data and start a weekday run. The [planner guide](https://github.com/$env:GH_REPO/blob/$env:TAG/docs/planner-guide.md) explains how to read the results.
 
@@ -210,10 +210,10 @@ jobs:
           $existing = gh release view $env:TAG --json isDraft --jq .isDraft 2>$null
           if ($LASTEXITCODE -eq 0) {
             if ($existing -ne 'true') { throw "Release $env:TAG is already published; not changing it." }
-            gh release edit $env:TAG --notes-file $notes
+            gh release edit $env:TAG --prerelease --notes-file $notes
             if ($LASTEXITCODE -ne 0) { throw "gh release edit exited with $LASTEXITCODE" }
             gh release upload $env:TAG @files --clobber
           } else {
-            gh release create $env:TAG @files --draft --verify-tag --title "$env:PRODUCT_NAME $env:TAG" --notes-file $notes
+            gh release create $env:TAG @files --draft --prerelease --verify-tag --title "$env:PRODUCT_NAME $env:TAG" --notes-file $notes
           }
           if ($LASTEXITCODE -ne 0) { throw "gh exited with $LASTEXITCODE" }
