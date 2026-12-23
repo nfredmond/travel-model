@@ -103,6 +103,10 @@ input:checked + span { background: var(--ink); color: white; }
 .ticks span:nth-child(3) { border-color: #ec7135; }
 .ticks span:last-child { border-color: #ca4441; }
 .map-note { margin-top: .65rem; line-height: 1.48; font-size: .84rem; }
+.known { background: #fff4ea; border-block: 4px solid #b85a17; border-block-end: 1px solid #ecc9ad; padding-block: 1.9rem; }
+.known h2 { font-size: clamp(1.35rem, 1.8vw, 1.75rem); }
+.known p { color: var(--ink); max-width: 78ch; margin-top: .6rem; }
+.known .link { margin-top: .9rem; }
 .block { padding-block: clamp(3.5rem, 6.1vw, 6rem); }
 .section-head { justify-content: space-between; align-items: end; gap: 1.4rem; margin-bottom: 2.5rem; }
 .section-head .link { margin-bottom: .22rem; }

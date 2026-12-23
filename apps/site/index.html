@@ -71,10 +71,19 @@
             <div class="ticks" role="group" aria-label="Volume class lower limits"><span>&gt;0</span><span>1,500</span><span>5,000</span><span>10,000+</span></div>
           </div>
           <p class="sr" id="map-status" role="status" aria-atomic="true"></p>
-          <p class="map-note">Uncalibrated estimates near Montpelier and Barre. Line width and color show traffic volume. Daily and peak maps use different scales.</p>
+          <p class="map-note"><a href="#known-error"><strong>Some I-89 traffic is missing.</strong></a> Uncalibrated estimates near Montpelier and Barre. Line width and color show traffic volume. Daily and peak maps use different scales.</p>
           <noscript><p class="map-note">The all-day map is shown. See the <a href="volume_AM.webp">morning</a> or <a href="volume_PM.webp">afternoon</a> map. Peak period breaks are 300, 1,000 and 2,000 vehicles.</p></noscript>
         </figcaption>
       </figure>
+    </div>
+  </section>
+
+  <section class="known" aria-labelledby="known-error">
+    <div class="wrap">
+      <h2 id="known-error">Known error in version 0.1.0</h2>
+      <p>Where a road crosses the study boundary more than once, the model can leave out a real gateway or add a false one. Traffic near the boundary can then be wrong.</p>
+      <p>The Washington County example above has this error. It has no gateway on I-89 at the county’s southern edge, so outside traffic there is missing. We are working on a correction.</p>
+      <a class="link" href="https://github.com/nfredmond/travel-model/blob/development/evidence-review/docs/local-evaluation.md#boundary-demand">Check the gateways in your own run <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </div>
   </section>
 
@@ -130,7 +139,7 @@
             <div><strong>Sullivan County, NH and Windsor County, VT</strong><span>372 sections</span></div>
             <div class="track" aria-hidden="true"><i class="above" style="--length:39%"></i></div><b>+19.5%</b>
           </div>
-          <p class="fine">Matched road sections only. The Lamoille study used an earlier build. <a href="https://github.com/nfredmond/travel-model/blob/v0.1.0/docs/handoff.md#traffic-on-matched-roads">Study details and source values</a></p>
+          <p class="fine">Matched road sections only. The Washington County result is affected by a <a href="#known-error">missing I-89 gateway</a>. The Lamoille study used an earlier build. <a href="https://github.com/nfredmond/travel-model/blob/v0.1.0/docs/handoff.md#traffic-on-matched-roads">Study details and source values</a></p>
           <details>
             <summary>How to read this comparison</summary>
             <p>Each difference is modeled minus count-based vehicle miles, divided by count-based vehicle miles. A negative value means the model estimated less travel on the matched roads.</p>
