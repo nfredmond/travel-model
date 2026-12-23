@@ -274,6 +274,8 @@ export function compareRuns(displayed: RunResults, current: RunResults, referenc
   const area = countySet(current.run.counties);
   if (!area || [current, reference].some(r => countySet(r.run.counties) !== area ||
       countySet(r.summary.region.counties) !== area)) throw new Error("The county lists do not match.");
+  requireIterations(current.summary);
+  requireIterations(reference.summary);
   for (const r of [current, reference]) {
     if (!Number.isSafeInteger(r.run.seed) || r.run.seed !== r.summary.seed) {
       throw new Error("The seed is missing or inconsistent in a run folder.");

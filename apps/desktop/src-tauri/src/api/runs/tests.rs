@@ -1878,6 +1878,65 @@ fn paired_reader_checks_all_measures_and_distinguishes_zero_from_missing() {
 }
 
 #[test]
+fn an_older_study_keeps_each_confirmed_target_and_loses_only_the_changed_one() {
+    let dir = scratch("saved-targets");
+    let s = app(&dir);
+    paired_study(&dir, "older", 2, true, 3.);
+    let run = dir.join("older");
+    let path = run.join("reality_check.json");
+    let keys = ["vehicles_available", "commute_mode", "commute_distance"];
+    let mut check = read_json(&path).unwrap();
+    for (i, key) in keys.iter().enumerate() {
+        assert_eq!(check["comparisons"][i]["key"], *key);
+        check["comparisons"][i]["target"] = json!("Original fitted target");
+    }
+    // The table can include modes left out of the target, so its five shares
+    // need not add up to 100. The original target was scaled to 100.
+    let modes = check["comparisons"][1]["tables"][0]["rows"]
+        .as_array_mut()
+        .unwrap();
+    for row in modes {
+        let observed = row["cells"][1]["number"].as_f64().unwrap();
+        row["cells"][1]["number"] = json!(observed / 2.);
+    }
+    check["adjustment"] = json!({"summary":[],"targets":keys,"checks":[]});
+    let reopen = |saved: &Value| {
+        write_json(&path, saved);
+        tm_run::outputs::write_manifest_for(&run).unwrap();
+        let shown = call(&s, "run_results", json!({"dir":run})).unwrap()["reality_check"].clone();
+        assert_eq!(&read_json(&path).unwrap(), saved);
+        shown
+    };
+    let shown = reopen(&check);
+    for i in 0..keys.len() {
+        assert_eq!(
+            shown["comparisons"][i]["target"], "Original fitted target",
+            "{} lost its label",
+            keys[i]
+        );
+    }
+    assert_eq!(shown["adjustment"]["targets"], json!(keys));
+    assert!(shown["adjustment"]["unconfirmed_targets"].is_null());
+    // A changed observation removes that label alone.
+    for (changed, key) in keys.iter().enumerate() {
+        let mut updated = check.clone();
+        let cell = &mut updated["comparisons"][changed]["tables"][0]["rows"][0]["cells"][1];
+        cell["number"] = json!(cell["number"].as_f64().unwrap() + 0.01);
+        let shown = reopen(&updated);
+        for i in 0..keys.len() {
+            assert_eq!(
+                shown["comparisons"][i]["target"].is_null(),
+                i == changed,
+                "{} after a change to {key}",
+                keys[i]
+            );
+        }
+        assert_eq!(shown["adjustment"]["unconfirmed_targets"], json!([key]));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn paired_export_checks_the_other_runs_again_even_if_the_open_run_is_unchanged() {
     let dir = scratch("paired-export");
     let s = app(&dir);

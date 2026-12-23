@@ -399,3 +399,12 @@ test("a summary without its iterations is refused before any view is drawn", () 
   }
   assert.doesNotThrow(() => requireIterations({ convergence: { iterations: [{ iteration: 1 }] } }));
 });
+
+test("a comparison refuses either run without its iterations", () => {
+  const partial = study("partial");
+  delete partial.summary.convergence.iterations;
+  const whole = study("whole");
+  assert.throws(() => compareRuns(whole, whole, partial), /no record of the run's iterations/);
+  assert.throws(() => compareRuns(partial, partial, whole), /no record of the run's iterations/);
+  assert.doesNotThrow(() => compareRuns(whole, whole, study("other")));
+});
