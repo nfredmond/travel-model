@@ -70,9 +70,11 @@ using any estimate in a transportation decision.
    Use complete 24-hour weekday counts. Check the road, direction and
    date at every site. Set aside whole corridors before selecting a
    model. Save the dated observation file and its checksum separately.
-   Compare only after reviewing the roles. The full JSON report
-   includes the reserved observations. Each GeoJSON map has one role.
-   Both go to exports in the run folder. Review data rights first.
+   Review the roles before comparing. Freeze the model before opening
+   Review holdout observations. The full JSON report includes reserved
+   counts. Keep the source file and report with the person responsible
+   for those data. Each GeoJSON map has one role. Reports and maps go
+   to exports in the run folder. Review data rights before sharing.
 
    In Overview, Compare adjustment across random seeds needs at least
    two seeds and two finished runs per seed. A better match in total

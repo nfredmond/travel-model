@@ -82,6 +82,10 @@ The audit verifies every folder against its own file inventory. It requires the 
 
 The signature covers the model inputs and results. It excludes timing, provenance, notices and comparisons with observations that can change. A different seed or setting defines a different study. To review that kind of difference, use **Compare with a saved run** in the app.
 
+For a timing comparison, use only the two uninterrupted runs. A restart records just its final attempt. Check the build, seed, source files, cache state, iteration count and outputs first. Run one case at a time. Alternate the order across repetitions and record other workloads. Report elapsed time, peak process working set, output size and the spread across attempts. An automatic worker setting does not identify how many cores were busy.
+
+Read the nine stage durations under `timings.stages` in `timings.json`. Under `timings.steps`, compare `iteration_total` and `traffic_assignment` by iteration. Assignment time is part of the iteration. A step summed over batches can overlap other work. Adding all step durations overstates elapsed time. Keep machine readings separate from model estimates and verify the results again after any optimization.
+
 ### Reconstruct model totals
 
 For an independent check, replace the three example paths with the finished run, its matching data cache and the exact installed model pack. Use the standard library in Python 3.11 or later.
@@ -125,6 +129,14 @@ A development build records the SHA-256 and size of each working file used to re
 
 The development command `travel-model check --run FOLDER --offline --cache CACHE --pack packs/mtc-tm1` creates a separate folder under `exports/`. Keep the original manifest. Each comparison has a receipt in `comparison.json` with the original manifest hash, build identities, pack, model signature and checksums for its four files. The observations file records only the public data read for that comparison. An earlier study without working checksums also needs `--allow-unverified-work` and an explicit cache. This option cannot override a damaged output or a recorded working checksum mismatch. A partial export is incomplete. Repeat the command to create a fresh copy.
 
+Use the [comparison audit](audit_comparison.py) to verify the original inventory, working files and one completed export. Supply the original study folder, the comparison folder and, if available, the SHA-256 of `comparison.json` from a separately kept record. The optional cache is the one used for the later observations. The program makes no requests and writes no study files.
+
+```powershell
+python -B reference/audit_comparison.py $run $comparison --expect-receipt $recordedHash --cache $comparisonCache
+```
+
+With no trusted hash, the audit checks consistency only. With no cache, it checks the saved inventory file but cannot confirm the source bytes. An earlier run can match a later receipt and still lack working checksums at the original date. Inspect `working_files_verified_at_original_run`. A value of `false` means the reconstruction remains unverified. The audit requires the working files and the 0.1.0 or later results signature format. It does not recompute the transportation comparisons.
+
 ### Audit a local count report
 
 Use the same UTF-8 observation file the application read and the JSON it exported. If you pasted text into the app, use the normalized line endings from the text area. File selection preserves the original bytes.
@@ -145,6 +157,11 @@ Use the complete list of study folders in the signed-off experiment, including b
 ```powershell
 python -B reference/audit_pairs.py pairs.json runs/a1 runs/b1 runs/a2 runs/b2
 python -B reference/audit_route_access.py runs/a1 123 AB --period AM
+python -B reference/audit_station_access.py runs/a1 123 AB --period AM
 ```
 
 Replace the example link, movement and period with one from the saved road table. The [route diagnostic](audit_route_access.py) asks whether any fastest path between different internal zones could contain that movement at the saved costs. It includes ties and all car connectors. The extra cost of forcing a movement is a lower bound because a walk can double back. The diagnostic excludes demand, external stations and earlier assignment iterations. A possible path need not carry any trips. See [the technical guide](../docs/evidence-tools.md) for the complete workflow.
+
+The [station diagnostic](audit_station_access.py) checks the positive external origin and destination pairs from the final iteration. It requires verified directional station connections and an interior movement. It fixes each possible entry and exit in turn. The common station access costs then cancel. A tie can occur only on a less attractive crossing, so possible pairs are an upper bound. Read [the routing limits](../docs/methods-review.md#network-and-boundary-risks) alongside the results.
+
+For new studies, the regional audit independently reconstructs the reachable links from zone connectors and station nodes with `--feedback-state`. It rejects a positive vehicle load on an unavailable road. With `--cache`, it also compares every reported outside county, name, workplace year and primary job count with Census files. An older study without a county table has no result for that check.

@@ -1,5 +1,7 @@
 # Run a weekday travel model
 
+The public [0.1.0 Windows preview](https://github.com/nfredmond/travel-model/releases/tag/v0.1.0) supports the baseline, maps and two-run comparison below. The [0.2.0 development preview](milestone.md) adds the local counts and paired seed tools. Check **About** for your version. Finish paused studies with the original app and pack. Keep backups of the studies, pack and input cache before upgrading.
+
 Use this guide to get from a study area to a map and decide which estimates need local review. The model produces **uncalibrated** weekday estimates. Most travel decisions use coefficients borrowed from the San Francisco Bay Area. A result can match the source software exactly and still differ substantially from conditions in your community.
 
 Travel Model uses methods from [ActivitySim 1.6.0](https://github.com/ActivitySim/activitysim/releases/tag/v1.6.0) for travel choices and [AequilibraE 1.7.2](https://github.com/AequilibraE/aequilibrae/releases/tag/v1.7.2) for network calculations. In **About**, choose either source and search the comparison report for a calculation such as **shortest path**. Use **Reality check** to compare a finished study with local observations.
@@ -68,7 +70,7 @@ Change one setting at a time. Keep the study boundary, input files, app build, s
 | Hybrid work | Adds the frequency of working remotely for workers with an outside workplace. |
 | Household vehicles and fuel types | Models household vehicles and their allocation to tours. The borrowed fleet assumptions can differ from the local fleet. |
 | School drop-offs and pickups | Links modeled escort trips and school tours. Check the school coverage first. |
-| Adjust constants and distance terms to local data | Fits selected targets. Report which observations were used for fitting. Those observations then provide limited independent evidence of accuracy. |
+| Adjust constants and distance terms to local data | Fits selected targets. Identify them in your report and reserve different observations for independent evaluation. |
 | Test Bay Area road delay assumptions | Changes modeled delay as traffic approaches capacity. Check assignment convergence in every period. |
 | Reduce random variation between scenarios | Uses explicit error terms in supported choices. Keep the same setting in both scenarios. |
 
@@ -89,6 +91,15 @@ The following review order helps distinguish a model problem from a data gap.
 3. **Maps.** Choose a road measure and select a link. Use **Period** to compare the morning and afternoon peaks on that link. The table beside the map shows the same link across the day. Zone measures describe the full day or the underlying population and jobs.
 4. **Reality check.** Review the observation year, geography, unit, sample size and coverage. Search the route table and choose **Show link** to see an example on the map. A route total may cover several sections. The example link represents one part of that route.
 5. **Data sources and About this model.** Record the vintages, borrowed model, local changes, gaps and assumptions that affect the finding. Recheck local road and transit information before drawing a conclusion.
+
+### Additional checks in the 0.2.0 development preview
+
+1. In **Reality check**, look for jobs held outside the area and jobs held by nonresidents. Each share has a different denominator. Expand **Where residents work and local workers live** to [identify a county to test](local-evaluation.md#saved-evidence). A worker can appear in the resident model with an internal workplace even when the road calculation replaces that commute with a trip across the boundary. Open **How the model paired through traffic** to see [which stations lack partners](local-evaluation.md#boundary-demand). Each through trip accounts for two crossings.
+2. After adjustment, review all 11 targets in **Final model**. Inspect misses, unavailable targets and changes since the last pass with travel times held fixed. A small gap here says little about traffic on a particular road.
+3. In **Local counts**, review a CSV of 24-hour weekday observations. Keep related sites together. Confirm dates, groups and roles before comparison. Start with exclusions and large errors. Choose **Map calibration differences** to inspect one movement at a time. **Show link** opens the daily map with both directions combined. Save matched segments by role for QGIS or ArcGIS Pro. Freeze the model before opening **Review holdout observations**. The full JSON report includes reserved values.
+4. In **Overview**, choose **Compare adjustment across random seeds**. Include both settings for every planned seed. Check the direction of change for individual targets and traffic measures. Large opposing road errors can cancel in the total.
+
+See the [local evaluation guide](local-evaluation.md) for the CSV, formulas, privacy precautions and GIS instructions. Fill out an [evaluation record](evaluation-protocol.md) before inspecting the estimates.
 
 ### Read road volumes and congestion
 
