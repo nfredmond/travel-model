@@ -18,6 +18,7 @@ import json
 import math
 import re
 import sys
+import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -347,6 +348,8 @@ def check_road_identity(link, row, props):
     for k in ("assignable", "inside_region"):
         require(row[k] in ("true", "false") and props.get(k) is (row[k] == "true"),
                 f"Map {k} differs on link {key}")
+    require(row["assignable"] == "true" or float(row["daily_total"]) == 0,
+            f"Assigned traffic on a road marked unavailable at link {key}")
     ways = [int(v) for v in link["osm_way_ids"].split(";")]
     require(props.get("osm_way_ids") == ways and all(type(v) is int for v in props["osm_way_ids"]),
             f"Map OSM way IDs differ on link {key}")
@@ -575,6 +578,54 @@ def skim_minutes(graph, access):
             yield max(0.01, times[destination])
 
 
+def reachable_roads(network, attachments):
+    """Physical links on a directed walk between any two car access points.
+
+    This identifies potential access, before considering travel costs, zone
+    pair demand or the restrictions on intermediate station crossings.
+    """
+    forward, reverse = defaultdict(set), defaultdict(set)
+    for r in network:
+        a, b = int(r["a_node"]), int(r["b_node"])
+        require(r["two_way"] in ("true", "false"), "Missing road direction")
+        forward[a].add(b)
+        reverse[b].add(a)
+        if r["two_way"] == "true":
+            forward[b].add(a)
+            reverse[a].add(b)
+
+    def reachable(edges):
+        reached, pending = set(), set(attachments)
+        while pending:
+            reached.update(pending)
+            pending = set().union(*(edges.get(i, ()) for i in pending)) - reached
+        return reached
+
+    starts, ends = reachable(forward), reachable(reverse)
+    return {r["link_id"] for r in network
+            if int(r["a_node"]) in starts and int(r["b_node"]) in ends}
+
+
+def check_eligibility(run, network, traffic):
+    built = read_json(run / "work/state/network.json")["car"]["links"]
+    require(len(built) == len(traffic), "Saved road list has a different size")
+    core = {str(link["id"]) for link in built if link["core"]}
+    extra = set()
+    external = run / "work/state/external.json"
+    if external.is_file():
+        nodes = {int(r["node_id"]) for r in rows(run / "inputs/zone_connectors.csv") if r["mode"] == "car"}
+        for station in rows(run / "results/external_stations.csv"):
+            nodes.update(map(int, station["nodes"].split()))
+        extra = reachable_roads(network, nodes) - core
+        require(sorted(map(int, extra)) == read_json(external)["usable_edge_links"],
+                "Station-connected links differ from connector reachability")
+    for link, row in zip(built, traffic, strict=True):
+        key = row["link_id"]
+        require(str(link["id"]) == key and row["assignable"] in ("true", "false")
+                and (key in core or key in extra) == (row["assignable"] == "true"),
+                f"Assignment eligibility differs on link {key}")
+
+
 def check_feedback_state(run, summary):
     """Cross-check working state and reconstruct a final pair of raw assignments."""
     c = summary["convergence"]
@@ -605,12 +656,7 @@ def check_feedback_state(run, summary):
             require(len(record[d]) == len(classes) and all(len(v) == len(network) for v in record[d]),
                     "Assignment dimensions do not match the road table")
     if "assignable" in traffic[0]:
-        work_links = read_json(run / "work/state/network.json")["car"]["links"]
-        require(len(work_links) == len(traffic), "Saved road list has a different size")
-        for built, row in zip(work_links, traffic, strict=True):
-            require(str(built["id"]) == row["link_id"] and built["core"] is (row["assignable"] == "true"),
-                    f"Assignment eligibility differs on link {row['link_id']}")
-        del work_links
+        check_eligibility(run, network, traffic)
     for i, (link, row) in enumerate(zip(network, traffic, strict=True)):
         key = link["link_id"]
         require(link["two_way"] in ("true", "false")
@@ -1095,6 +1141,61 @@ def census_rows(file, *columns):
             yield tuple(row[i] for i in indices)
 
 
+def county_names(records, cache):
+    """Read the study's Census Gazetteer directly, keeping historical codes separate."""
+    gaz = [r for r in records if r["dataset_id"] == "census-gazetteer-counties"]
+    if not gaz:
+        return None, {}
+    require(len(gaz) == 1, "Ambiguous Gazetteer edition")
+    record = gaz[0]
+    path = checked_path(cache, record["cache_path"], record["sha256"])
+    with zipfile.ZipFile(path) as archive:
+        members = [n for n in archive.namelist() if n.lower().endswith(".txt")]
+        require(len(members) == 1, "Expected one national counties file")
+        lines = archive.read(members[0]).decode("utf-8-sig").splitlines()
+    names = {}
+    for row in csv.DictReader(lines, delimiter="|" if "|" in lines[0] else "\t"):
+        geoid = row["GEOID"].strip()
+        require(geoid not in names, f"Duplicate county {geoid} in the Gazetteer")
+        names[geoid] = row["NAME"].strip() + ", " + row["USPS"].strip()
+    return int(record["vintage"]), names
+
+
+def check_county_rows(report, outgoing, incoming, years, gazetteer):
+    """Reconstruct county totals, vintages and order from public source files."""
+    # Census state FIPS positions, including the gaps and Puerto Rico.
+    codes = ("- AL AK - AZ AR CA - CO CT DE DC FL GA - HI ID IL IN IA KS KY LA ME MD MA MI MN "
+             "MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA - RI SC SD TN TX UT VT VA - WA WV "
+             "WI WY").split()
+    states = {f"{i:02}": state for i, state in enumerate(codes) if state != "-"} | {"72": "PR"}
+    edition, names = gazetteer
+    require(report["gazetteer_year"] == edition, "Wrong county name year")
+    counties = sorted(k for k in set(outgoing) | set(incoming) if incoming[k] or outgoing[k])
+
+    def year(k):
+        return years.get(states[k[:2]])
+
+    def order(k):
+        if year(k) is None:
+            require(outgoing[k] == 0, f"Undated jobs in {k}")
+            return (1, 0, k)
+        return (0, -incoming[k] - outgoing[k], k)
+
+    rows = report["rows"]
+    require([r["geoid"] for r in rows] == sorted(counties, key=order),
+            "Unexpected outside counties or job order")
+    for r in rows:
+        k = r["geoid"]
+        require(r["name"] == names.get(k), f"Wrong name for {k}")
+        require(r["workplace_year"] == year(k), f"Wrong workplace year for {k}")
+        if year(k) is None:
+            require(r["resident_jobs_there"] is None, f"Missing jobs shown as known for {k}")
+        else:
+            equal(r["resident_jobs_there"], outgoing[k], f"Resident jobs in {k}", exact=True)
+        equal(r["local_jobs_held_by_their_residents"], incoming[k], f"Jobs held from {k}", exact=True)
+    return len(rows)
+
+
 def check_commuting(run, cache, summary):
     """An independent count by workplace and home county, including interstate pairs."""
     records = read_json(run / "provenance.json")["ledger"]["records"]
@@ -1128,6 +1229,7 @@ def check_commuting(run, cache, summary):
     require(len(mains) == len(states), "Missing study state OD table")
     counts = Counter()
     road = Counter()
+    outgoing, incoming, years = Counter(), Counter(), {}
     earlier = {}
     for usps in sorted(mains):
         for table, job_type, bucket, field in (
@@ -1148,6 +1250,8 @@ def check_commuting(run, cache, summary):
             continue
         usps = name.split("-")[3]
         old = int(vintage) < year
+        require(years.setdefault(usps.upper(), int(vintage)) == int(vintage),
+                f"Mixed job years for {usps}")
         require(int(vintage) <= year and not (old and usps in mains),
                 f"Inconsistent study year in {file.name}")
         from_region = 0
@@ -1176,7 +1280,13 @@ def check_commuting(run, cache, summary):
             else:
                 counts["jobs_held_same_states" if home[:2] in states else "jobs_held_other_states"] += n
                 bucket = "jobs_held_by_nonresidents"
-            road[bucket if (home if hi else work)[:12] in zones else "jobs_without_zone"] += n
+            zoned = (home if hi else work)[:12] in zones
+            road[bucket if zoned else "jobs_without_zone"] += n
+            if zoned and hi != wi:
+                if hi:
+                    outgoing[work[:5]] += n
+                else:
+                    incoming[home[:5]] += n
         if old:
             earlier[usps.upper()] = (int(vintage), from_region)
 
@@ -1203,7 +1313,12 @@ def check_commuting(run, cache, summary):
     require(required <= cells.keys(), "Missing commuting comparison rows")
     for k in required:
         equal(cells[k][0]["number"], counts[k], k, exact=True)
-    return {"study_year": year, "jobs": dict(counts), "earlier_states": earlier,
+    checked = None
+    if "outside_counties" in saved:
+        require(isinstance(saved["outside_counties"], dict), "Missing county breakdown")
+        checked = check_county_rows(saved["outside_counties"], outgoing, incoming, years,
+                                    county_names(records, cache))
+    return {"study_year": year, "jobs": dict(counts), "earlier_states": earlier, "outside_counties": checked,
             "road_inputs": dict(road), "files_verified": len(data)}
 
 

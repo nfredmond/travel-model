@@ -149,6 +149,8 @@ def comparison(run, csv_file, report):
         require(row["road_class"] == kind and row["boundary_station"] == station,
                 f"Road class or station mismatch at observation {index}")
         assignable = road["assignable"] == "true" if road and "assignable" in road else None
+        require(assignable is not False or float(road["daily_total"]) == 0,
+                f"Traffic on an unavailable link at observation {index}")
         require(row["assignable"] is assignable, f"Assignment flag at observation {index}")
         ok = bool(road and link and assignable is not False and link["inside_region"] == "true"
                   and (direction == "AB" or link["two_way"] == "true")

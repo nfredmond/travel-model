@@ -6,6 +6,7 @@ import json
 import struct
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 
 import audit_region as audit
@@ -13,6 +14,35 @@ import audit_region as audit
 
 def write_json(path, data):
     path.write_bytes((json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode())
+
+
+class CountyJobTests(unittest.TestCase):
+    def test_rebuild_directions_order_names_and_missing_workplace_year(self):
+        rows = [
+            dict(geoid="06001", name="Alameda County, CA", workplace_year=2024,
+                 resident_jobs_there=80, local_jobs_held_by_their_residents=20),
+            dict(geoid="50011", name=None, workplace_year=2022,
+                 resident_jobs_there=77, local_jobs_held_by_their_residents=5),
+            dict(geoid="72001", name=None, workplace_year=None,
+                 resident_jobs_there=None, local_jobs_held_by_their_residents=140),
+        ]
+
+        def recount(items):
+            return audit.check_county_rows(
+                dict(gazetteer_year=2026, rows=items),
+                Counter({"06001": 80, "50011": 77}),
+                Counter({"06001": 20, "50011": 5, "72001": 140}),
+                {"VT": 2022, "CA": 2024}, (2026, {"06001": "Alameda County, CA"}))
+
+        self.assertEqual(recount(rows), 3)
+        for change, text in [
+                ([rows[1], rows[0], rows[2]], "order"),
+                ([dict(rows[0], resident_jobs_there=20), *rows[1:]], "Resident jobs"),
+                ([dict(rows[0], name="Other"), *rows[1:]], "Wrong name"),
+                ([rows[0], dict(rows[1], workplace_year=2024), rows[2]], "workplace year"),
+                ([*rows[:2], dict(rows[2], resident_jobs_there=0)], "Missing jobs")]:
+            with self.assertRaisesRegex(ValueError, text):
+                recount(change)
 
 
 class SourceTests(unittest.TestCase):
@@ -525,13 +555,24 @@ class RegionalAuditTests(unittest.TestCase):
     def test_new_map_link_identity_and_assignment_eligibility(self):
         link = dict(link_id="1", a_node="2", b_node="3", two_way="true",
                     inside_region="true", osm_way_ids="9;17")
-        row = dict(link, assignable="false")
+        row = dict(link, assignable="false", daily_total="0")
         props = dict(a_node=2, b_node=3, inside_region=True, assignable=False, osm_way_ids=[9, 17])
         audit.check_road_identity(link, row, props)
+        with self.assertRaisesRegex(ValueError, "traffic on a road marked unavailable"):
+            audit.check_road_identity(link, dict(row, daily_total="12"), props)
         for broken in (dict(assignable=True), dict(inside_region=1), dict(a_node=3),
                        dict(b_node="3"), dict(osm_way_ids=[17, 9])):
             with self.subTest(broken=broken), self.assertRaisesRegex(ValueError, "Map"):
                 audit.check_road_identity(link, row, dict(props, **broken))
+
+    def test_one_way_approach_needs_both_access_points_even_with_zero_volume(self):
+        def road(i, a, b, two=False):
+            return dict(link_id=str(i), a_node=a, b_node=b, two_way=str(two).lower())
+
+        network = [road(1, 1, 2, True), road(2, 2, 3), road(3, 3, 4), road(4, 3, 5)]
+        self.assertEqual(audit.reachable_roads(network, {1}), {"1"})
+        self.assertEqual(audit.reachable_roads(network, {1, 4}), {"1", "2", "3"})
+        self.assertEqual(audit.reachable_roads(network, {4, 5}), set())
 
     def test_reconstruction_inventory_is_optional_for_archives_but_exact_when_present(self):
         _, _, _, manifest, path = self.make_study(self.root)

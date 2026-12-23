@@ -81,7 +81,7 @@ def exposure(graph, access, movement):
                 "fastest_minutes": closest[3]}}
 
 
-def network(run, period, link, direction):
+def network(run, period, link, direction, *, terminal_crossings=frozenset()):
     graph = defaultdict(list)
     selected = None
     require(period in ("free_flow", *PERIODS), "Unknown period")
@@ -90,6 +90,9 @@ def network(run, period, link, direction):
         require(r.get("assignable") in ("true", "false"),
                 "This diagnostic needs a study with recorded road eligibility")
         if r["assignable"] == "false":
+            require(float(r["daily_total"]) == 0, f"Traffic on an unavailable link {r['link_id']}")
+            continue
+        if int(r["link_id"]) in terminal_crossings:
             continue
         a, b = int(r["a_node"]), int(r["b_node"])
         require(r["two_way"] in ("true", "false"), "Missing road direction")
