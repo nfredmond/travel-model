@@ -1767,13 +1767,17 @@ impl TransitFeeds {
 /// The terms to display for a feed.
 pub fn feed_terms(entry: &CatalogEntry, info: Option<&FeedInfo>) -> String {
     let mut parts = Vec::new();
-    if !entry.license_url.is_empty() {
+    let catalog = entry.license_url.trim();
+    if !catalog.is_empty() {
         parts.push(format!(
-            "license named in the Mobility Database catalog: {}",
-            entry.license_url
+            "license named in the Mobility Database catalog: {catalog}"
         ));
     }
-    if let Some(l) = info.and_then(|i| i.license.as_deref()) {
+    if let Some(l) = info
+        .and_then(|i| i.license.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         parts.push(format!("feed_license in the feed's feed_info.txt: {l}"));
     }
     if parts.is_empty() {
@@ -2778,6 +2782,15 @@ mdb-9,gtfs,,US,Vermont,,Far Stops,True,,,,,https://p.test/far.zip,0,,,https://m.
         assert!(feed_terms(&entries[1], None).contains("https://lic.test/odbl"));
         let f = read(&full_feed()).unwrap();
         assert!(feed_terms(&entries[0], f.feed_info.as_ref()).contains("CC BY 4.0"));
+        let mut info = f.feed_info.unwrap();
+        info.license = Some("   ".to_owned());
+        let mut blank = entries[0].clone();
+        blank.license_url = "   ".to_owned();
+        assert_eq!(feed_terms(&blank, Some(&info)), TERMS_NOT_STATED);
+        assert_eq!(
+            feed_terms(&entries[1], Some(&info)),
+            feed_terms(&entries[1], None)
+        );
     }
 
     const STOPS_FAR: &[u8] = b"stop_id,stop_name,stop_lat,stop_lon\n\
