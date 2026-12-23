@@ -135,3 +135,16 @@ python -B -m unittest discover -s reference -p "test_audit*.py"
 ```
 
 The [independent check](audit_counts.py) verifies the study, observation and network hashes. It rebuilds the match decisions, coverage, signed differences, absolute and squared errors, and screenline totals from the source files. It uses Python's standard library for development only. The report and CSV contain the supplied observations. Keep both outside version control. A passing audit cannot establish whether the station location, day, screenline or declared holdout is suitable.
+
+Supply `--calibration FILE.geojson` or `--holdout FILE.geojson` to check a role-specific export. Read it in a GIS as well. Opposing directions can occupy the same line. See [GIS review](../docs/local-evaluation.md#gis-review).
+
+### Audit repeated seeds and unexplained zeros
+
+Use the complete list of study folders in the signed-off experiment, including both settings for each seed. The [paired check](audit_pairs.py) requires complete measurements. It checks the common input hashes, original settings, source inventory, HPMS coverage, every pair and summary, and the seeds showing opposite changes in mileage and section error. It rebuilds data fingerprints from the saved JSON and preserves the spelling of floating-point numbers. A missing result needs review. Do not remove a seed to make the check pass.
+
+```powershell
+python -B reference/audit_pairs.py pairs.json runs/a1 runs/b1 runs/a2 runs/b2
+python -B reference/audit_route_access.py runs/a1 123 AB --period AM
+```
+
+Replace the example link, movement and period with one from the saved road table. The [route diagnostic](audit_route_access.py) asks whether any fastest path between different internal zones could contain that movement at the saved costs. It includes ties and all car connectors. The extra cost of forcing a movement is a lower bound because a walk can double back. The diagnostic excludes demand, external stations and earlier assignment iterations. A possible path need not carry any trips. See [the technical guide](../docs/evidence-tools.md) for the complete workflow.

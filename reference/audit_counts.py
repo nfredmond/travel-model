@@ -64,6 +64,45 @@ def observed(path):
             yield clean
 
 
+def check_layer(run, report, layer, role):
+    """Compare a GIS layer with the independently checked rows and original geometry."""
+    require(layer["type"] == "FeatureCollection" and layer["schema"] == "travel-model.weekday-links.v1",
+            "Unknown count layer")
+    require(role == layer["role"], "Different observation role")
+    all_rows = [r for r in report["rows"] if r["role"] == role]
+    good = [r for r in all_rows if r["excluded"] is None]
+    require(len(all_rows) == layer["submitted"] and len(layer["features"]) == layer["matched"] == len(good) > 0,
+            "Map coverage differs from the report")
+    roads = read_json(run / "results/link_volumes.geojson")
+    require(roads["attribution"] == layer["attribution"] and roads["license"] == layer["road_license"],
+            "Road credit or license changed")
+    lookup = {f["properties"]["link_id"]: f["geometry"] for f in roads["features"]}
+    for site, feature in zip(good, layer["features"], strict=True):
+        p = feature["properties"]
+        require(p["sampling_group"] == site["group"], "Different sampling group")
+        for name in ("site", "source", "screenline", "role", "date", "hours", "direction",
+                     "weekday_vehicles", "osm_way_id", "link_id", "a_node", "b_node", "boundary_station"):
+            require(p[name] == site[name], f"Different layer attribute {name}")
+        for name in ("modeled", "difference", "percent_difference"):
+            measure(p[name], site[name], name)
+        measure(p["absolute_error"], abs(site["difference"]), "absolute error")
+        for name in ("model_status", "model_build", "seed", "results_sha256", "csv_sha256", "adjusted"):
+            require(p[name] == report[name], f"Changed layer identity {name}")
+        require(p["shares_boundary_way"] is bool(site["shared_boundary_ways"]), "Changed station flag")
+        line = lookup[site["link_id"]]
+        shape = feature["geometry"]
+        require(feature["type"] == "Feature" and line["type"] == shape["type"] == "LineString",
+                "Incorrect road geometry type")
+        coords = line["coordinates"]
+        if site["direction"] == "BA":
+            coords = coords[::-1]
+        require(len(coords) == len(shape["coordinates"]) >= 2, "Vertex count differs")
+        for point, original in zip(shape["coordinates"], coords, strict=True):
+            require(len(point) == 2 and all(abs(x-y) <= 1e-12 for x, y in zip(point, original, strict=True)),
+                    "Coordinate or travel direction differs")
+    return len(good)
+
+
 def comparison(run, csv_file, report):
     require(report["schema"] == "travel-model.weekday-counts.v1", "Unknown report schema")
     require(report["csv_sha256"] == digest(csv_file), "Observation file has changed")
@@ -71,6 +110,7 @@ def comparison(run, csv_file, report):
     require(report["original_manifest_sha256"] == digest(run / "manifest.json"), "Different manifest")
     network = run / "inputs/network_links.csv"
     require(report["network_sha256"] == digest(network), "Different network")
+    require(report["road_map_sha256"] == digest(run / "results/link_volumes.geojson"), "Different road map")
     prior = read_json(run / "run.json")
     summary = read_json(run / "summary.json")
     for key, expected in (("model_build", prior["build"]), ("seed", str(prior["seed"])),
@@ -93,6 +133,8 @@ def comparison(run, csv_file, report):
         for station in rows(stations):
             for link in station["crossing_links"].split():
                 crossings.setdefault(int(link), int(station["station_id"]))
+    boundary_ways = {int(way) for road in rows(network) if int(road["link_id"]) in crossings
+                     for way in road["osm_way_ids"].split(";")}
     groups, lines = defaultdict(list), defaultdict(list)
     matched = 0
     for index, (raw, row) in enumerate(zip(data, report["rows"], strict=True), 1):
@@ -100,6 +142,9 @@ def comparison(run, csv_file, report):
         i, role, direction = raw["link_id"], raw["role"], raw["direction"]
         road, link = volumes.get(i), links.get(i)
         station = crossings.get(i)
+        ways = set(map(int, link["osm_way_ids"].split(";"))) if road and link else set()
+        require(row["shared_boundary_ways"] == sorted(ways & boundary_ways),
+                f"Missing or unexpected boundary connection at observation {index}")
         kind = road["class"] if road else None
         require(row["road_class"] == kind and row["boundary_station"] == station,
                 f"Road class or station mismatch at observation {index}")
@@ -144,5 +189,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("run", "csv", "report"):
         parser.add_argument(key, type=Path)
+    for role in ("calibration", "holdout"):
+        parser.add_argument("--" + role, type=Path, help="matched GeoJSON layer for this role")
     args = parser.parse_args()
-    print(json.dumps(comparison(args.run, args.csv, read_json(args.report)), indent=2))
+    report = read_json(args.report)
+    result = comparison(args.run, args.csv, report)
+    for role in ("calibration", "holdout"):
+        layer = getattr(args, role)
+        if layer:
+            result[role + "_links"] = check_layer(args.run, report, read_json(layer), role)
+    print(json.dumps(result, indent=2))
