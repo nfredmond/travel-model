@@ -573,6 +573,25 @@ export interface IterationSummary extends IterationView {
   persons_simulated: number;
 }
 
+export interface FitRow {
+  group: "vehicles_available" | "commute_mode" | "commute_distance";
+  key: string;
+  target: number | null;
+  model: number | null;
+  difference: number | null;
+  state: "within" | "outside" | "unavailable";
+  reason: string | null;
+  zero_model: boolean;
+}
+
+export interface StageFit {
+  rows: FitRow[];
+  within: number;
+  outside: number;
+  unavailable: number;
+  all_within: boolean;
+}
+
 /** `summary.json` of a run folder: the parts the results screen reads. */
 export interface RunSummary {
   model_status: string;
@@ -784,12 +803,17 @@ export interface RunSummary {
   };
   /** Present when the run adjusted its constants to local data. */
   constant_adjustment?: {
+    fit?: { before: StageFit; fixed_skim: StageFit; final_loop: StageFit } | null;
+    demand_runs?: number;
+    settings?: { share_tolerance_points?: number; distance_tolerance_percent?: number };
+    not_adjusted?: string[];
+    sources?: string[];
     after_final_loop?: {
       auto?: { key: string; model: number; target: number }[];
       mode?: { key: string; model: number; target: number }[];
       distance?: { model: number; target: number };
     };
-    constants?: { name: string; file: string; borrowed: number; adjusted: number; target: string; unit: string }[];
+    constants?: { name: string; file: string; borrowed: number; adjusted: number; target: string; unit: string; change_in_minutes_of_in_vehicle_time?: number | null }[];
     files?: string;
   };
 }

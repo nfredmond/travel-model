@@ -1,9 +1,6 @@
-// Screen 4: results of one finished run, read from its run folder. The
-// screen has seven views behind tabs. The model status label sits above the
-// tabs and stays in view while any of them scrolls, and every number on
-// the screen is the run folder's own: summary.json, notices.json,
-// provenance.json, run.json, reality_check.json, results/zone_summary.csv,
-// and the two GeoJSON files the map draws.
+// The saved study supplies all model values on the results screen.
+// A planner can add observations for a separate, local comparison.
+// The model status label stays visible across all eight views.
 
 import { call, type ProvenanceRecord, type RunEntry, type RunNotice, type RunResults, type RunSummary } from "./api";
 import { barChart, convergenceChart } from "./charts";
@@ -11,7 +8,9 @@ import { byId, bytes, count, day, duration, el, fill, fixed, headRow, percent, p
 import { assignmentLabel, checkedFiles, convergenceMessage, dailyRoadDemand, feedbackChange, inputVintages, metTarget, modelStatus, rampDifference, residentBasis, samplePercent, verifiedConvergence } from "./diagnostics";
 import { ROAD_PERIODS, roadRatio, routeLabel } from "./map-labels";
 import { renderLedger, type Ledger } from "./ledger";
-import { renderCheckPanel } from "./results-check";
+import { renderCheckPanel, type InspectRoad } from "./results-check";
+import { renderCountsPanel } from "./results-counts";
+import { fitLine } from "./evidence";
 import { comparisonPanel } from "./results-compare";
 import { mapsPanelShown, releaseMapsPanel, renderMapsPanel, showRouteExample } from "./results-maps";
 
@@ -140,6 +139,11 @@ function renderOverview(panel: HTMLElement, r: RunResults): void {
 
   const c = s.convergence;
   const settled = convergenceMessage(c);
+  const fit = s.constant_adjustment?.fit?.final_loop;
+  const diagnostics = el("button", { text: "Review targets and boundary flows", attrs: { type: "button" } });
+  diagnostics.addEventListener("click", () => activate("check", true));
+  const local = el("button", { text: "Compare local road counts", attrs: { type: "button" } });
+  local.addEventListener("click", () => activate("counts", true));
 
   // timings.json holds the attempt that finished the run. A stage kept from
   // an earlier attempt took its time then, and that time is not in the file.
@@ -176,6 +180,8 @@ function renderOverview(panel: HTMLElement, r: RunResults): void {
     panel,
     heading("One modeled weekday"),
     el("p", { class: verifiedConvergence(c) ? "status good" : "notice", text: settled }),
+    fit ? el("p", {}, el("strong", { text: "Adjustment after feedback. " }), fitLine(fit) + ". These targets guided adjustment. Use separate observations to evaluate accuracy.") : null,
+    el("div", { class: "actions" }, diagnostics, r.integrity.verified ? local : null),
     r.integrity.verified ? comparisonPanel(r) : null,
     el("p", { class: "hint", text: "The model first assigns residents activity locations inside the region. Person trips, mode shares and trip distances describe those choices. Road volumes and transit boardings reflect later adjustments for work outside the region." }),
     scrollTable(table, caption),
@@ -201,7 +207,7 @@ function renderOverview(panel: HTMLElement, r: RunResults): void {
       el("li", { text: "results/: households, persons, tours, and trips as CSV tables; link_volumes.csv and link_volumes.geojson; zone_summary.csv." }),
       el("li", { text: "inputs/: the zones, land use, synthetic population, and networks the run built." }),
       el("li", { text: "notices.json, provenance.json, run.json, timings.json and manifest.json with checksums for the model files." }),
-      el("li", { text: "exports/: map images saved from this screen, once you save one." }),
+      el("li", { text: "exports/ holds saved maps and separate comparison reports. A local report includes the observations you supplied." }),
     ),
     el("p", { class: "hint", text: `Every table in the run folder carries a model_status column or field with this text: ${r.model_status}.` }),
   );
@@ -890,23 +896,28 @@ function renderNotices(panel: HTMLElement, r: RunResults): void {
 
 // ---------------------------------------------------------------- shell
 
-const VIEWS: View[] = [
-  { id: "overview", title: "Overview", render: renderOverview },
-  { id: "maps", title: "Maps", render: (p, r) => renderMapsPanel(p, r, appVersion), shown: mapsPanelShown },
-  { id: "charts", title: "Charts", render: renderCharts },
-  { id: "check", title: "Reality check", render: (p, r) => renderCheckPanel(p, r.reality_check, (id, label, button) => {
+function inspectRoad(r: RunResults, origin: "check" | "counts"): InspectRoad {
+  return (id, label, button) => {
     activate("maps", true);
     void drawn.get("maps")?.then(() => {
       if (loaded !== r || active !== "maps") return;
       return showRouteExample(id, label, () => {
         if (loaded !== r) return;
-        activate("check", false);
-        button.focus();
-      });
+        activate(origin, false);
+        if (button.isConnected) button.focus();
+      }, origin === "counts");
     }).catch((error) => {
       if (loaded === r) byId("results-error").textContent = `Could not show the selected road. ${String(error)}`;
     });
-  }, r.summary.constant_adjustment) },
+  };
+}
+
+const VIEWS: View[] = [
+  { id: "overview", title: "Overview", render: renderOverview },
+  { id: "maps", title: "Maps", render: (p, r) => renderMapsPanel(p, r, appVersion), shown: mapsPanelShown },
+  { id: "charts", title: "Charts", render: renderCharts },
+  { id: "check", title: "Reality check", render: (p, r) => renderCheckPanel(p, r, inspectRoad(r, "check"), () => activate("counts", true)) },
+  { id: "counts", title: "Local counts", render: (p, r) => renderCountsPanel(p, r, inspectRoad(r, "counts")) },
   { id: "sources", title: "Data sources", render: renderSources },
   { id: "model", title: "About this model", render: renderModel },
   { id: "notices", title: "Notices", render: renderNotices },

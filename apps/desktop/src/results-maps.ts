@@ -269,11 +269,11 @@ const PAGE = 25;
 let liveMap: ResultMap | null = null;
 /** Ends the listeners of the map panel drawn for the run shown before. */
 let livePanel: AbortController | null = null;
-type ShowExample = (id: number, label: string, back: () => void) => Promise<void>;
+type ShowExample = (id: number, label: string, back: () => void, local: boolean) => Promise<void>;
 let locate: ShowExample | null = null;
 
-export async function showRouteExample(id: number, label: string, back: () => void): Promise<void> {
-  if (locate) await locate(id, label, back);
+export async function showRouteExample(id: number, label: string, back: () => void, local = false): Promise<void> {
+  if (locate) await locate(id, label, back, local);
 }
 
 export function releaseMapsPanel(): void {
@@ -390,6 +390,18 @@ export async function renderMapsPanel(panel: HTMLElement, r: RunResults, appVers
       const name = String(values.name || route || "Unnamed road");
       const ref = route && roadSearchKey(name) !== roadSearchKey(route) ? ` (${route})` : "";
       picked.textContent = `${name}${ref}, ${String(values.class)}, link ${p.id}. ${linkTraffic(values, period)}`;
+      if (values.assignable === false) profile.append(el("p", { class: "notice", text: "This road is outside the connected assignment network. A zero here cannot establish that the road carries no traffic." }));
+      if (values.inside_region === false) profile.append(el("p", { class: "hint", text: "This road is in the routing buffer outside the study area." }));
+      if (typeof values.a_node === "number" && typeof values.b_node === "number") {
+        const a = values.a_node, b = values.b_node;
+        const day = typeof values.daily_ab === "number" ? `A to B (${a} to ${b}) · ${roadVehicles(values.daily_ab)}` : "";
+        const reverse = values.two_way && typeof values.daily_ba === "number" ? `B to A (${b} to ${a}) · ${roadVehicles(values.daily_ba)}` : "One-way link";
+        profile.append(el("div", { class: "link-identity" },
+          el("strong", { text: "Daily vehicles by direction" }),
+          el("span", { text: day }), el("span", { text: reverse }),
+          Array.isArray(values.osm_way_ids) ? el("span", { class: "hint", text: `OSM way IDs · ${values.osm_way_ids.join(", ")}` }) : null,
+        ));
+      }
       if (scales.available.size > 1) {
         const table = el("table");
         const body = el("tbody");
@@ -457,7 +469,7 @@ export async function renderMapsPanel(panel: HTMLElement, r: RunResults, appVers
     const more = el("button", { attrs: { type: "button" } });
     const render = (): void => {
       const needle = roadSearchKey(search.value);
-      const rows = needle ? sorted.filter((_, i) => keys[i].includes(needle)) : sorted;
+      const rows = needle ? sorted.filter((f, i) => keys[i].includes(needle) || String(f.properties.link_id) === needle) : sorted;
       const shown = rows.slice(0, shownRows);
       const vehicles = period.id === "DAY" ? "Vehicles per day" : `Vehicles in ${period.id}`;
       const caption = `${period.label} road links by ${property === period.volume ? "traffic volume" : "volume-to-capacity ratio"}, highest first`;
@@ -513,7 +525,7 @@ export async function renderMapsPanel(panel: HTMLElement, r: RunResults, appVers
     });
     fill(
       tableBox,
-      el("div", { class: "field" }, el("label", { text: "Filter by road name or route number", attrs: { for: "link-filter" } }), search),
+      el("div", { class: "field" }, el("label", { text: "Find a road name, route number or exact link ID", attrs: { for: "link-filter" } }), search),
       matches, results, el("div", { class: "actions" }, more),
       el("p", {
         class: "hint",
@@ -666,7 +678,7 @@ export async function renderMapsPanel(panel: HTMLElement, r: RunResults, appVers
   });
   await apply();
   if (panelSignal.aborted) return;
-  locate = async (id, label, back) => {
+  locate = async (id, label, back, local) => {
     if (scales.available.has("DAY") && (measure.id !== "daily_volume" || period.id !== "DAY" || filter)) {
       select.value = "daily_volume";
       periodSelect.value = "DAY";
@@ -675,12 +687,12 @@ export async function renderMapsPanel(panel: HTMLElement, r: RunResults, appVers
     }
     if (panelSignal.aborted || panel.hidden) return;
     const feature = scales.available.has("DAY") && linkFeatures.find((f) => Number(f.properties.link_id) === id);
-    const button = el("button", { text: "Back to route comparison", attrs: { type: "button" } });
+    const button = el("button", { text: local ? "Back to local counts" : "Back to route comparison", attrs: { type: "button" } });
     button.addEventListener("click", back);
     const text = feature
-      ? `Example link ${id} for ${label}. The table reports the combined difference across qualifying sections.`
+      ? local ? `${label} · Link ${id}. The map shows all directions combined.` : `Example link ${id} for ${label}. The table reports the combined difference across qualifying sections.`
       : `Daily traffic for link ${id} for ${label} is unavailable on this map.`;
-    example.replaceChildren(el("p", {}, el("strong", { text: "HPMS comparison. " }), text), button);
+    example.replaceChildren(el("p", {}, el("strong", { text: local ? "Local count. " : "HPMS comparison. " }), text), button);
     button.focus({ preventScroll: true });
     if (feature && map) {
       map.resize();

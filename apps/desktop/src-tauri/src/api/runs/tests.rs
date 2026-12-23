@@ -1403,6 +1403,97 @@ fn base64_decodes_the_rfc_4648_vectors_and_refuses_damage() {
 }
 
 #[test]
+fn local_counts_review_roles_first_and_export_only_the_exact_report() {
+    let dir = scratch("local-counts");
+    let s = app(&dir);
+    let csv = format!(
+        "{}\r\nA,Example,2024-10-02,24,Main,,holdout,77,1,2,3,BA,95\r\n",
+        tm_run::counts::HEADER
+    );
+    let plan = call(&s, "counts_prepare", json!({"csv":csv})).unwrap();
+    assert_eq!(
+        plan["csv_sha256"],
+        tm_data::sha256::sha256_hex(csv.as_bytes())
+    );
+    assert_eq!(plan["holdout"], 1);
+    assert!(plan["rows"][0].get("modeled").is_none());
+    let run = dir.join("run");
+    write_run_json(&run, &["50007".into()], 9, tm_run::BUILD_ID);
+    write_results(&run, "Example");
+    for name in ["README.txt", "results/trips.csv"] {
+        std::fs::write(run.join(name), "example").unwrap();
+    }
+    std::fs::write(
+        run.join("inputs/network_links.csv"),
+        "link_id,a_node,b_node,osm_way_ids\n1,2,3,77\n",
+    )
+    .unwrap();
+    std::fs::write(run.join("results/link_volumes.csv"),
+        "link_id,a_node,b_node,two_way,name,ref,class,inside_region,daily_ab,daily_ba,daily_total\n1,2,3,true,Main,,local,true,50,100,150\n").unwrap();
+    let hash = tm_run::outputs::write_manifest_for(&run).unwrap();
+    let mut args = json!({"dir":display_path(&run),"csv":csv,"csv_sha256":plan["csv_sha256"]});
+    assert!(call(&s, "run_counts", args.clone()).is_err());
+    args["expected_results_sha256"] = json!(hash);
+    let result = call(&s, "run_counts", args.clone()).unwrap();
+    assert_eq!(result["report"]["rows"][0]["difference"], 5.0);
+    assert!(result["report"]["rows"][0]["assignable"].is_null());
+    args["report_sha256"] = json!("stale report");
+    assert!(call(&s, "run_export_counts", args.clone()).is_err());
+    assert!(!run.join("exports").exists());
+    args["report_sha256"] = result["report_sha256"].clone();
+    let saved = call(&s, "run_export_counts", args.clone()).unwrap();
+    let second = call(&s, "run_export_counts", args.clone()).unwrap();
+    assert_ne!(saved["path"], second["path"]);
+    let bytes = std::fs::read(saved["path"].as_str().unwrap()).unwrap();
+    assert_eq!(result["report_sha256"], tm_data::sha256::sha256_hex(&bytes));
+    assert_eq!(
+        tm_run::outputs::verify_saved_run(&run)
+            .unwrap()
+            .results_sha256,
+        hash
+    );
+    args["csv"] = json!(csv.replace("holdout", "calibration"));
+    assert!(
+        call(&s, "run_counts", args.clone())
+            .unwrap_err()
+            .contains("roles changed")
+    );
+    args["csv"] = json!(csv);
+    std::fs::write(run.join("results/trips.csv"), "different").unwrap();
+    assert!(
+        call(&s, "run_export_counts", args)
+            .unwrap_err()
+            .contains("trips.csv")
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn opening_a_legacy_adjustment_recomputes_missing_fit_without_rewriting_it() {
+    let dir = scratch("legacy-fit");
+    let s = app(&dir);
+    let run = dir.join("run");
+    write_run_json(&run, &["50007".into()], 9, tm_run::BUILD_ID);
+    write_results(&run, "Example");
+    let path = run.join("summary.json");
+    let mut summary = read_json(&path).unwrap();
+    summary["constant_adjustment"] = json!({
+        "settings":tm_run::adjust::settings_json(),
+        "passes":[],
+        "within_tolerance_after_last_pass":true,
+        "after_final_loop":{"auto":[],"mode":[],"distance":null}
+    });
+    write_json(&path, &summary);
+    let before = std::fs::read(&path).unwrap();
+    let result = call(&s, "run_results", json!({"dir":display_path(&run)})).unwrap();
+    let final_fit = &result["summary"]["constant_adjustment"]["fit"]["final_loop"];
+    assert_eq!(final_fit["all_within"], false);
+    assert_eq!(final_fit["unavailable"], 11);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn verified_map_export_checks_the_displayed_run_again_before_writing() {
     let dir = scratch("export-recheck");
     let s = app(&dir);

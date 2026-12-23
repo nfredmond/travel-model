@@ -883,6 +883,9 @@ impl AppState {
             "run_open" => self.run_open(args),
             "run_forget" => self.run_forget(args),
             "run_results" => self.run_results(args),
+            "counts_prepare" => self.counts_prepare(args),
+            "run_counts" => self.run_counts(args, false),
+            "run_export_counts" => self.run_counts(args, true),
             "run_geojson" => self.run_geojson(args),
             "run_show_folder" => self.run_show_folder(args),
             "run_export_image" => self.run_export_image(args),
@@ -1465,10 +1468,19 @@ impl AppState {
             Err(e) => json!({ "verified":false,"problem":e.to_string() }),
         };
         let run = folder.run.unwrap_or_default();
-        let summary = read_json(&dir.join("summary.json"))?;
+        let mut summary = read_json(&dir.join("summary.json"))?;
+        if let Some(adj) = summary
+            .get_mut("constant_adjustment")
+            .filter(|v| v.is_object())
+        {
+            // Earlier summaries recorded only available rows and could claim
+            // success on an empty set. Keep the original study untouched.
+            let fit = tm_run::adjust::fit::from_saved_summary(adj);
+            adj["fit"] = json!(fit);
+        }
         let notices = read_json(&dir.join("notices.json"))?;
         let provenance = read_json(&dir.join("provenance.json"))?;
-        // Refreshing observed comparisons rewrites the manifest. Its mtime
+        // Older builds rewrote the manifest during a comparison. Its mtime
         // cannot establish when the travel model finished, nor can copying a folder.
         let timing_file = read_json(&dir.join("timings.json")).ok();
         let finished = timing_file
@@ -1608,6 +1620,40 @@ impl AppState {
         Ok(json!({ "opened": display_path(&dir) }))
     }
 
+    /// Read only the selected text. No model or public cache is involved.
+    fn counts_prepare(&self, args: &Value) -> Result<Value, String> {
+        let plan =
+            tm_run::counts::prepare(arg_str(args, "csv")?.as_bytes()).map_err(|e| e.to_string())?;
+        Ok(json!(plan))
+    }
+
+    /// A report can be saved only by recomputing the displayed comparison
+    /// from the original CSV and matching its exact digest.
+    fn run_counts(&self, args: &Value, save: bool) -> Result<Value, String> {
+        let (dir, folder) = self.run_dir(args)?;
+        if !folder.finished {
+            return Err("Choose a finished study to compare weekday counts.".into());
+        }
+        let expected = arg_str(args, "expected_results_sha256")?;
+        let report = tm_run::counts::compare(
+            &dir,
+            arg_str(args, "csv")?.as_bytes(),
+            arg_str(args, "csv_sha256")?,
+            Some(expected),
+        )
+        .map_err(|e| e.to_string())?;
+        let mut bytes = serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?;
+        bytes.push(b'\n');
+        let hash = tm_data::sha256::sha256_hex(&bytes);
+        if !save {
+            return Ok(json!({"report":report,"report_sha256":hash}));
+        }
+        if hash != arg_str(args, "report_sha256")? {
+            return Err("The comparison changed. Review it again before exporting.".into());
+        }
+        Self::save_export(&dir, "weekday-counts", "json", &bytes)
+    }
+
     /// Saves a map image the page drew into the run folder's `exports`
     /// folder. `name` becomes the start of the file name; `png_base64` is
     /// the PNG file in base64, with or without a `data:` prefix.
@@ -1658,10 +1704,13 @@ impl AppState {
                 );
             }
         }
-        // Allocate the file name and publish the image under one lock. Two
-        // saves in the same second must keep both images.
-        static SAVE_IMAGE: Mutex<()> = Mutex::new(());
-        let _writer = lock(&SAVE_IMAGE);
+        Self::save_export(&dir, name, "png", &bytes)
+    }
+
+    fn save_export(dir: &Path, name: &str, extension: &str, bytes: &[u8]) -> Result<Value, String> {
+        // Allocate the name and publish under one lock. Keep every export.
+        static SAVE_EXPORT: Mutex<()> = Mutex::new(());
+        let _writer = lock(&SAVE_EXPORT);
         let folder = dir.join("exports");
         std::fs::create_dir_all(&folder)
             .map_err(|e| format!("Cannot create the exports folder. {e}"))?;
@@ -1679,17 +1728,17 @@ impl AppState {
             );
         }
         let stamp = file_stamp(&tm_data::utc::now_rfc3339());
-        let mut path = folder.join(format!("{name}-{stamp}.png"));
+        let mut path = folder.join(format!("{name}-{stamp}.{extension}"));
         let mut n = 2;
-        while path.exists()
+        while path.symlink_metadata().is_ok()
             || tm_run::context::partial_path(&path)
                 .symlink_metadata()
                 .is_ok()
         {
-            path = folder.join(format!("{name}-{stamp}-{n}.png"));
+            path = folder.join(format!("{name}-{stamp}-{n}.{extension}"));
             n += 1;
         }
-        tm_run::context::write_file(&path, &bytes).map_err(|e| format!("cannot write {e}"))?;
+        tm_run::context::write_file(&path, bytes).map_err(|e| format!("cannot write {e}"))?;
         Ok(json!({
             "path": display_path(&path),
             "folder": display_path(&folder),

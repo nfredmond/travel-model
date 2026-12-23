@@ -6,8 +6,10 @@
 // result: there is no pass or fail mark, color, or wording, and a guideline
 // is printed as its source words it.
 
+import { boundaryExposure, fitLine, fitNotes, SOURCE_ROLE } from "./evidence";
+import { convergenceMessage, verifiedConvergence } from "./diagnostics";
 import { roadSearchKey } from "./map-labels";
-import type { CheckCell, CheckTable, Comparison, Guideline, RealityCheck, RunSummary } from "./api";
+import type { CheckCell, CheckTable, Comparison, Guideline, RunResults, RunSummary } from "./api";
 import { count, el, fixed, headRow, plural, scrollTable } from "./dom";
 
 /** What follows a column's heading, so each number has its unit. */
@@ -44,7 +46,7 @@ function cellNode(cell: CheckCell, unit: string): HTMLElement {
   return el("td", { class: "missing", text: `None: ${cell.missing ?? "no reason recorded"}` });
 }
 
-type InspectRoad = (id: number, label: string, source: HTMLButtonElement) => void;
+export type InspectRoad = (id: number, label: string, source: HTMLButtonElement) => void;
 
 function tableNode(t: CheckTable, comparison: string, inspect: InspectRoad): HTMLElement {
   const caption = `${comparison}: ${t.title}`;
@@ -157,7 +159,10 @@ function guidelineTable(list: Guideline[], comparison: string): HTMLElement {
 function comparisonNode(c: Comparison, index: number, inspect: InspectRoad): HTMLElement {
   const id = `check-${index}`;
   const section = el("section", { class: "comparison", attrs: { "aria-labelledby": id } });
-  section.append(el("h3", { text: c.target ? `${c.title} (a target, not a check)` : c.title, attrs: { id } }));
+  section.append(el("h3", { text: c.title, attrs: { id } }));
+  if (SOURCE_ROLE[c.key]) section.append(el("p", { class: "role-note" },
+    el("strong", { text: c.target ? "Adjustment target. " : "How the source relates to the model. " }), SOURCE_ROLE[c.key],
+  ));
   if (c.target) section.append(el("p", { class: "notice", text: c.target }));
   if (c.summary.length > 0) section.append(el("ul", { class: "summary" }, ...c.summary.map((s) => el("li", { text: s }))));
   for (const t of c.tables) section.append(tableNode(t, c.title, inspect));
@@ -195,7 +200,47 @@ const SHARE_LABEL: Record<string, string> = {
 function adjustmentTables(adj: NonNullable<RunSummary["constant_adjustment"]>): HTMLElement[] {
   const parts: HTMLElement[] = [];
   const after = adj.after_final_loop;
-  if (after) {
+  if (adj.fit) {
+    const { before, fixed_skim: last, final_loop: final } = adj.fit;
+    const format = (v: number | null) => v === null ? "n/a" : fixed(v, 2);
+    const caption = "Fit before adjustment, at the last pass and after congestion feedback";
+    const table = el("table", { class: "fit-table" });
+    const body = el("tbody");
+    const issues: string[] = [];
+    for (const [i, row] of final.rows.entries()) {
+      const first = before.rows[i], fixedTime = last.rows[i];
+      const distance = row.group === "commute_distance";
+      const title = distance ? "Internal work distance, mi" : SHARE_LABEL[row.key] ?? row.key;
+      const notes = fitNotes(row, first, fixedTime);
+      if (notes.length && row.state !== "unavailable") issues.push(`${title}. ${notes.join(" ")}`);
+      const state = { within: "Within", outside: "Outside", unavailable: "Unavailable" }[row.state];
+      const td = (text: string) => el("td", { class: "num", text });
+      const gap = row.difference === null ? "n/a" : `${row.difference > 0 ? "+" : ""}${format(row.difference)}${distance ? "%" : " pp"}`;
+      body.append(el("tr", { class: `fit-${row.state}` },
+        el("th", { attrs: { scope: "row" }, text: title }),
+        td(format(first.target)), td(format(first.model)), td(format(fixedTime.model)), td(format(row.model)), td(gap),
+        el("td", {}, el("strong", { text: state }),
+          row.state === "unavailable" ? el("span", { class: "block hint", text: notes[0] }) : null),
+      ));
+    }
+    table.append(el("caption", { text: caption }), headRow(["Measure", "#Target", "#Before", "#Last pass", "#Final", "#Final gap", "Final fit"]), body);
+    parts.push(
+      el("div", { class: "fit-summary" },
+        el("div", {}, el("strong", { text: "Final model" }), el("span", { text: fitLine(final) })),
+        el("div", {}, el("strong", { text: "Last pass with fixed travel times" }), el("span", { text: fitLine(last) })),
+      ),
+      el("p", { text: "A target can match during adjustment and move when congestion changes. These tolerances guide the adjustment. They do not measure forecast accuracy." }),
+      el("p", { class: "hint", text: "Shares are percentages. The final gap is model minus target in percentage points (pp), or relative percent for distance. The tolerances are 0.5 pp for shares and 2% for distance. Missing pairs have no usable comparison." }),
+      scrollTable(table, caption),
+    );
+    if (issues.length) parts.push(el("div", { class: "notice" }, el("strong", { text: "Review changes by target" }), el("ul", {}, ...issues.map(text => el("li", { text })))));
+    parts.push(el("p", { class: "hint", text: "Before uses the borrowed constants with fixed congested travel times. Each side’s five commute modes sum to 100% after excluding taxi, ride hail and other unmatched means. Work distance is the mean straight-line distance for jobs inside the region. Work from home has a separate adjustment." }));
+  } else {
+    parts.push(el("p", { class: "notice", text: "This study does not have the records needed to assess all 11 targets under the current rules. Any available final values appear below." }));
+  }
+  if (adj.not_adjusted?.length) parts.push(el("ul", { class: "notice" }, ...adj.not_adjusted.map(text => el("li", { text }))));
+  if (adj.sources?.length) parts.push(el("p", { class: "hint", text: `Target sources include ${adj.sources.join(", ")}.` }));
+  if (!adj.fit && after) {
     const rows: [string, string, string, string][] = [];
     for (const x of [...(after.auto ?? []), ...(after.mode ?? [])]) rows.push([`${SHARE_LABEL[x.key] ?? x.key}, percent`, fixed(x.model, 2), fixed(x.target, 2), fixed(x.model - x.target, 2)]);
     if (after.distance) rows.push(["Mean straight-line home-to-work distance inside the region, miles", fixed(after.distance.model, 2), fixed(after.distance.target, 2), fixed(after.distance.model - after.distance.target, 2)]);
@@ -214,29 +259,67 @@ function adjustmentTables(adj: NonNullable<RunSummary["constant_adjustment"]>): 
     const table = el("table");
     table.append(
       el("caption", { text: caption }),
-      headRow(["Name in the coefficient file", "File", "Aimed at", "#Borrowed", "#Adjusted"]),
+      headRow(["Name in the coefficient file", "File", "Aimed at", "#Borrowed", "#Adjusted", "#Change in minutes"]),
       el(
         "tbody",
         {},
         ...constants.map((c) =>
-          el("tr", {}, el("th", { attrs: { scope: "row" } }, el("code", { text: c.name })), el("td", {}, el("code", { text: c.file })), el("td", { text: c.target.replace(":", ": ").replaceAll("_", " ") }), el("td", { class: "num", text: fixed(c.borrowed, 3) }), el("td", { class: "num", text: fixed(c.adjusted, 3) })),
+          el("tr", {}, el("th", { attrs: { scope: "row" } }, el("code", { text: c.name })), el("td", {}, el("code", { text: c.file })), el("td", { text: c.target.replace(":", ": ").replaceAll("_", " ") }), el("td", { class: "num", text: fixed(c.borrowed, 3) }), el("td", { class: "num", text: fixed(c.adjusted, 3) }), el("td", { class: "num", text: c.change_in_minutes_of_in_vehicle_time == null ? "n/a" : fixed(c.change_in_minutes_of_in_vehicle_time, 1) })),
         ),
       ),
     );
-    parts.push(el("details", {}, el("summary", { text: `Show the ${constants.length} constants and distance terms the run moved` }), scrollTable(table, caption), adj.files ? el("p", { class: "hint", text: `The adjusted files are in ${adj.files}.` }) : null));
+    parts.push(el("details", {}, el("summary", { text: `Show the ${constants.length} constants and distance terms the run moved` }), el("p", { class: "hint", text: "For mode constants, minutes express the change divided by the borrowed in-vehicle time coefficient. Large shifts may compensate for missing service or costs." }), scrollTable(table, caption), adj.files ? el("p", { class: "hint", text: `The adjusted files are in ${adj.files}.` }) : null));
   }
   return parts;
 }
 
-export function renderCheckPanel(panel: HTMLElement, check: RealityCheck, inspect: InspectRoad, adjusted?: RunSummary["constant_adjustment"]): void {
-  const parts: HTMLElement[] = [el("h2", { text: "Reality check", attrs: { tabindex: "-1" } })];
+function boundaryReview(s: RunSummary): HTMLElement {
+  const b = boundaryExposure(s.external_and_trucks);
+  const share = (label: string, value: typeof b.residents) => el("div", {},
+    el("span", { text: label }),
+    el("strong", { text: value ? `${fixed(value.fraction * 100, 1)}%` : "Unavailable" }),
+    el("small", { text: value ? `${count(value.numerator)} of ${count(value.denominator)} recorded jobs` : "Coverage or denominator missing" }),
+  );
+  const limits: string[] = [];
+  if (!b.loadedOutbound) limits.push("Out-of-state job coverage is missing. The outbound share is unavailable.");
+  if (b.missing.length) limits.push(`No flows available for ${b.missing.join(", ")}.`);
+  if (b.older.length) limits.push(`Earlier outbound files contribute jobs from ${b.older.map(x => `${x.usps} (${x.year})`).join(", ")}.`);
+  if (b.unzoned) limits.push(`${count(b.unzoned)} jobs could not be placed in a zone.`);
+  if (b.unrouted) limits.push(`An estimated ${fixed(b.unrouted, 1)} daily vehicle trips could not be routed through boundary stations.`);
+  return el("section", { class: "boundary-review", attrs: { "aria-labelledby": "boundary-heading" } },
+    el("h3", { text: "How much work travel crosses the boundary?", attrs: { id: "boundary-heading" } }),
+    el("div", { class: "evidence-strip" },
+      share("Residents’ jobs outside", b.residents),
+      share("Local jobs held by nonresidents", b.jobs),
+      el("div", {}, el("span", { text: "Boundary stations with HPMS counts" }),
+        el("strong", { text: b.counted ? `${count(b.counted.counted)} of ${count(b.counted.stations)}` : "Unavailable" }),
+        el("small", { text: "Direct inputs to boundary volumes" })),
+    ),
+    el("p", { class: "hint", text: `The two shares use different totals from ${b.year ?? "available"} Census LODES primary jobs with modeled zones. The first counts residents’ jobs. The second counts jobs located here. Both include people who live and work here.` }),
+    limits.length ? el("p", { class: "notice", text: limits.join(" ") }) : null,
+    el("p", { text: "The model first assigns residents to workplaces inside the region. It replaces a share of that travel when loading the network. A countywide commute share can match even if individual routes, neighborhood destinations or boundary flows differ." }),
+  );
+}
+
+export function renderCheckPanel(panel: HTMLElement, r: RunResults, inspect: InspectRoad, openCounts: () => void): void {
+  const check = r.reality_check;
+  const { constant_adjustment: adjusted, convergence } = r.summary;
+  const local = el("button", { text: "Compare local counts", attrs: { type: "button" } });
+  local.addEventListener("click", openCounts);
+  const parts: HTMLElement[] = [
+    el("div", { class: "evidence-heading" }, el("h2", { text: "Reality check", attrs: { tabindex: "-1" } }), local),
+    el("p", { class: "lead", text: "Read target fit, model convergence and observed travel separately." }),
+    el("p", { class: verifiedConvergence(convergence) ? "hint" : "notice", text: convergenceMessage(convergence) }),
+  ];
+  if (adjusted) parts.push(el("h3", { text: "Adjustment to local data" }), ...adjustmentTables(adjusted));
+  parts.push(boundaryReview(r.summary));
   if (!check.computed) {
     parts.push(
       el("p", {
         class: "notice",
         text: check.problem
           ? `The reality check for this run could not be read, so it is not shown. ${check.problem}`
-          : "The reality check has not been computed for this run: the run folder has no reality_check.json. Nothing on this page compares the model with observed data.",
+          : "This folder does not include the original comparison with public observations.",
       }),
       el("p", {
         text: "When a run has one, this view sets the model beside the American Community Survey, LODES home-to-work flows, HPMS traffic counts, and National Transit Database boardings, with the published guideline range for each measure that has one.",
@@ -249,23 +332,15 @@ export function renderCheckPanel(panel: HTMLElement, check: RealityCheck, inspec
   const notRun = check.not_run ?? [];
   const unobserved = check.unobserved ?? [];
   parts.push(
-    el("p", { class: "lead", text: check.model_label ?? "" }),
-    el("p", {
-      text: `Each comparison sets the model beside a public dataset that observes the same thing: the model value, the observed value, and the difference. Where a published guideline gives a range for the measure, it is printed as its source words it. The guidelines were written for models calibrated to local counts and surveys, which this model is not; each comparison's notes say how to read it. ${plural(comparisons.length, "comparison was", "comparisons were")} made and ${notRun.length === 0 ? "none was left out" : `${plural(notRun.length, "was", "were")} not`}.`,
-    }),
+    el("h3", { text: "Public observations" }),
+    el("p", { text: `${comparisons.length} comparisons available. ${notRun.length} missing. Some sources also inform the model. Check the population, year and units before drawing conclusions.` }),
+    el("p", { class: "hint", text: "Published guidelines reflect specific studies and settings. They are not universal acceptance thresholds." }),
   );
   if (comparisons.length > 0) {
     parts.push(el("nav", { attrs: { "aria-label": "Comparisons" } }, el("ul", { class: "inline-list" }, ...comparisons.map((c, i) => el("li", {}, el("a", { text: c.title, attrs: { href: `#check-${i}`, "data-jump": `check-${i}` } }))))));
   }
-  if (check.adjustment) {
-    const title = (key: string) => comparisons.find((c) => c.key === key)?.title ?? key;
-    parts.push(
-      el("h3", { text: "Constants adjusted to local data" }),
-      el("ul", {}, ...check.adjustment.summary.map((s) => el("li", { text: s }))),
-      el("p", {}, el("strong", { text: "Used as targets: " }), `${check.adjustment.targets.map(title).join(", ")}.`),
-      el("p", {}, el("strong", { text: "Not targets, so they say something about the adjusted model: " }), `${check.adjustment.checks.map(title).join(", ")}.`),
-      ...(adjusted ? adjustmentTables(adjusted) : []),
-    );
+  if (check.adjustment && !adjusted) {
+    parts.push(el("p", { class: "notice", text: "This model used local adjustment targets. The summary lacks the measurements needed to assess final fit." }));
   }
   comparisons.forEach((c, i) => parts.push(comparisonNode(c, i, inspect)));
 
@@ -273,7 +348,7 @@ export function renderCheckPanel(panel: HTMLElement, check: RealityCheck, inspec
   if (notRun.length === 0) parts.push(el("p", { text: "None. Every comparison the app knows was made for this run." }));
   else parts.push(el("ul", {}, ...notRun.map((n) => el("li", {}, el("strong", { text: `${n.title}: ` }), n.reason))));
 
-  parts.push(el("h3", { text: "What no public source observes" }));
+  parts.push(el("h3", { text: "What the available sources do not measure" }));
   if (unobserved.length === 0) {
     parts.push(el("p", { text: "The run lists nothing here." }));
   } else {

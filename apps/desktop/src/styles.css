@@ -1281,3 +1281,110 @@ canvas.swatch {
   padding-left: 0.75rem;
   max-width: 56rem;
 }
+
+/* Observations and the distinction between fit, feedback and coverage */
+.evidence-heading, .paste-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.65rem;
+}
+.evidence-heading h2, .count-guide h3 { margin: 0; }
+.evidence-heading { margin-top: 1rem; }
+.evidence-strip, .fit-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  background: var(--wash);
+  border-block: 1px solid var(--rule);
+  padding: 1rem 0;
+}
+.fit-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.evidence-strip > div, .fit-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.25rem 1.2rem;
+  font-variant-numeric: tabular-nums;
+}
+.evidence-strip > div + div, .fit-summary > div + div { border-inline-start: 1px solid var(--button-border); }
+.evidence-strip span { font-weight: 600; }
+.evidence-strip small { font-size: 0.87rem; color: var(--muted); }
+.evidence-strip strong { color: var(--accent); font-size: clamp(1.25rem, 1.9vw, 1.7rem); }
+.fit-summary strong { color: var(--accent); }
+.fit-outside td:last-child, .fit-unavailable td:last-child { background: var(--notice-bg); }
+.fit-outside td:last-child strong { color: var(--notice-border); }
+.role-note { padding-inline-start: 1rem; border-inline-start: 3px solid var(--accent); }
+:is(#results-panel-check, #results-panel-counts) summary {
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--accent);
+}
+.count-input {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: clamp(1.15rem, 3vw, 3rem);
+  align-items: start;
+}
+.count-fields, .count-guide { min-width: 0; }
+.count-fields label { display: block; font-weight: 600; }
+.count-fields input { max-width: 100%; margin: 0.45rem 0 1.25rem; }
+.count-fields :is(input, textarea) { scroll-margin-block: 7rem 2rem; }
+.paste-heading button, .count-table button { font-size: 0.9rem; padding: 0.32rem 0.62rem; }
+#count-text, .count-guide pre {
+  display: block;
+  width: 100%;
+  margin: 0.55rem 0;
+  padding: 0.8rem;
+  background: var(--bg);
+  color: var(--text);
+  font: 0.92rem/1.6 "Cascadia Mono", Consolas, monospace;
+  overflow: auto;
+  border-radius: 4px;
+  border: 1px solid var(--button-border);
+  resize: vertical;
+  min-height: 6rem;
+}
+.count-guide {
+  padding: 1.1rem 1.3rem;
+  background: var(--stripe);
+  border-top: 3px solid var(--accent);
+  overflow-wrap: anywhere;
+}
+.count-guide ol { padding-inline-start: 1.3rem; }
+.count-guide li + li { margin-block-start: 0.6rem; }
+.count-guide li::marker { color: var(--accent); font-weight: 650; }
+.count-guide pre code { background: transparent; }
+.count-review { margin-top: 1.5rem; border-top: 1px solid var(--rule); }
+.count-review h4, .holdout > summary { font-size: 1.12rem; margin-block: 1.2rem 0.65rem; }
+.count-review .actions { margin-top: 1.5rem; }
+#results-panel-counts .table-scroll { max-height: 65vh; }
+.count-table, .fit-table { font-size: 0.94rem; }
+:is(.count-table, .fit-table) thead th {
+  background: var(--wash);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  box-shadow: inset 0 -1px var(--rule);
+}
+:is(.count-table, .fit-table) th[scope="row"] { min-width: 9rem; }
+.count-table th, .count-table td { overflow-wrap: anywhere; min-width: 6.6rem; }
+.count-table td:last-child { max-width: 23rem; }
+.count-table :is(th, td).num { overflow-wrap: normal; }
+.count-results .table-scroll { margin-bottom: 1.2rem; }
+.link-identity {
+  display: flex;
+  gap: 0.25rem 1.15rem;
+  flex-wrap: wrap;
+  margin-block: 0.6rem;
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 55rem) {
+  .count-input, .fit-summary, .evidence-strip { grid-template-columns: minmax(0, 1fr); }
+  .evidence-strip, .fit-summary { gap: 0.75rem; }
+  .evidence-strip > div + div, .fit-summary > div + div { border-inline-start: none; border-top: 1px solid var(--rule); padding-top: 0.75rem; }
+  .evidence-strip > div { display: grid; grid-template-columns: 1fr auto; align-items: baseline; }
+  .evidence-strip small { grid-column: 1 / -1; }
+}
