@@ -16,6 +16,9 @@ USAGE
   travel-model check --run FOLDER [--cache FOLDER] [--pack FOLDER] [--offline]
                      [--allow-unverified-work]
   travel-model verify --run FOLDER  (read-only file and results signature check)
+  travel-model counts --template
+  travel-model counts --file COUNTS.csv --plan
+  travel-model counts --file COUNTS.csv --run FOLDER --expect CSV_SHA256
   travel-model plan --county FIPS [--county FIPS ...] [--cache FOLDER] [--offline] [--json]
   travel-model counties TEXT [--cache FOLDER] [--offline]
   travel-model stages
@@ -134,6 +137,16 @@ REALITY CHECK
   --cache FOLDER       public data cache (default: the cache the run used)
   --pack FOLDER        the model pack the run used (default as for `run`)
   --offline            read only the cache; download nothing
+
+LOCAL WEEKDAY COUNTS
+  Use --template for the CSV header. Enter one complete weekday per site
+  with hours 24. Copy link_id, both nodes in order and the OSM way at the
+  site from inputs/network_links.csv. Confirm the direction on a map.
+  Use AB, BA or total and assign each group to calibration or holdout.
+  Leave screenline blank unless the rows form a complete set of crossings.
+  --plan checks dates, roles and duplicate coverage before reading a study.
+  Pass that plan's csv_sha256 as --expect to compare. Both commands print
+  JSON to standard output and leave the study and public cache unchanged.
 
 EXIT CODES
   0 finished; 1 nothing found or internal error; 2 bad request or folder in use;
@@ -282,6 +295,7 @@ fn main() -> ExitCode {
         "counties" => cmd_counties(a),
         "plan" => cmd_plan(a),
         "check" => cmd_check(a),
+        "counts" => cmd_counts(a),
         "verify" => cmd_verify(a),
         "run" => cmd_run(a),
         other => usage_error(&format!("unknown command {other}")),
@@ -667,6 +681,62 @@ fn cmd_verify(mut a: Args) -> ExitCode {
         Err(e) => {
             eprintln!("Could not verify this run. {e}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+fn cmd_counts(mut a: Args) -> ExitCode {
+    use tm_run::counts;
+    if a.flag("--template") {
+        if let Err(e) = a.done() {
+            return usage_error(&e);
+        }
+        println!("{}", counts::HEADER);
+        return ExitCode::SUCCESS;
+    }
+    let parse = (|| -> Result<_, String> {
+        let file = a
+            .value("--file")?
+            .ok_or("name the count file with --file COUNTS.csv")?;
+        let compare = if a.flag("--plan") {
+            None
+        } else {
+            let run = a
+                .value("--run")?
+                .ok_or("use --plan first or supply --run FOLDER")?;
+            let expected = a
+                .value("--expect")?
+                .ok_or("pass the csv_sha256 from --plan with --expect")?;
+            Some((PathBuf::from(run), expected))
+        };
+        a.done()?;
+        Ok((PathBuf::from(file), compare))
+    })();
+    let (file, compare) = match parse {
+        Ok(v) => v,
+        Err(e) => return usage_error(&e),
+    };
+    let result = counts::read_file(&file).and_then(|input| match compare {
+        None => counts::prepare(&input).map(|p| serde_json::to_string_pretty(&p)),
+        Some((dir, expected)) => {
+            counts::compare(&dir, &input, &expected, None).map(|r| serde_json::to_string_pretty(&r))
+        }
+    });
+    match result {
+        Ok(Ok(text)) => match writeln!(std::io::stdout().lock(), "{text}") {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("Could not write the count report. {e}");
+                ExitCode::from(6)
+            }
+        },
+        Ok(Err(e)) => {
+            eprintln!("Could not prepare the count report. {e}");
+            ExitCode::FAILURE
+        }
+        Err(e) => {
+            eprintln!("Could not review these counts. {e}");
+            ExitCode::from(e.exit_code() as u8)
         }
     }
 }

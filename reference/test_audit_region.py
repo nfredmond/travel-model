@@ -522,6 +522,17 @@ class RegionalAuditTests(unittest.TestCase):
         (self.root / "inputs").mkdir()
         (self.root / "inputs" / "data.csv").write_bytes(b"zone\n1\n")
 
+    def test_new_map_link_identity_and_assignment_eligibility(self):
+        link = dict(link_id="1", a_node="2", b_node="3", two_way="true",
+                    inside_region="true", osm_way_ids="9;17")
+        row = dict(link, assignable="false")
+        props = dict(a_node=2, b_node=3, inside_region=True, assignable=False, osm_way_ids=[9, 17])
+        audit.check_road_identity(link, row, props)
+        for broken in (dict(assignable=True), dict(inside_region=1), dict(a_node=3),
+                       dict(b_node="3"), dict(osm_way_ids=[17, 9])):
+            with self.subTest(broken=broken), self.assertRaisesRegex(ValueError, "Map"):
+                audit.check_road_identity(link, row, dict(props, **broken))
+
     def test_reconstruction_inventory_is_optional_for_archives_but_exact_when_present(self):
         _, _, _, manifest, path = self.make_study(self.root)
         self.assertFalse(audit.check_observation_inputs(self.root)["verified"])

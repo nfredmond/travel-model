@@ -55,6 +55,7 @@ pub mod adjust;
 pub mod assign;
 pub mod check;
 pub mod context;
+pub mod counts;
 pub mod data;
 pub mod demand;
 pub mod drive_access;

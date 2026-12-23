@@ -60,7 +60,7 @@ Use the paths shown by the desktop app. From the repository root the Rust comman
 cargo run --locked -p tm-run --bin travel-model -- verify --run 'C:\study\run'
 ```
 
-The separate `check` command refreshes observations and writes a new manifest. Verify first and keep a copy of the original if the history matters. Neither command authenticates the person who created a run.
+The development `check` command verifies the original manifest and writes a separate comparison under `exports/`. The published v0.1.0 command replaces the observations and manifest. Use a copy with that release. Neither command authenticates the person who created a run.
 
 ### Check the same study across worker counts and restarts
 
@@ -124,3 +124,14 @@ The two source trees, Python environments, generated fixtures, caches and per-ru
 A development build records the SHA-256 and size of each working file used to reconstruct a comparison under `observation_inputs` in the original manifest. The independent `--feedback-state` audit checks these records against fixed paths and reports earlier builds without them as unverified for this step. A normal results audit still works on an archive without the working folder. The repeatable signature excludes working files and later observations.
 
 The development command `travel-model check --run FOLDER --offline --cache CACHE --pack packs/mtc-tm1` creates a separate folder under `exports/`. Keep the original manifest. Each comparison has a receipt in `comparison.json` with the original manifest hash, build identities, pack, model signature and checksums for its four files. The observations file records only the public data read for that comparison. An earlier study without working checksums also needs `--allow-unverified-work` and an explicit cache. This option cannot override a damaged output or a recorded working checksum mismatch. A partial export is incomplete. Repeat the command to create a fresh copy.
+
+### Audit a local count report
+
+Use the same UTF-8 observation file the application read and the JSON it exported. If you pasted text into the app, use the normalized line endings from the text area. File selection preserves the original bytes.
+
+```powershell
+python -B reference/audit_counts.py runs/one observations.csv report.json
+python -B -m unittest discover -s reference -p "test_audit*.py"
+```
+
+The [independent check](audit_counts.py) verifies the study, observation and network hashes. It rebuilds the match decisions, coverage, signed differences, absolute and squared errors, and screenline totals from the source files. It uses Python's standard library for development only. The report and CSV contain the supplied observations. Keep both outside version control. A passing audit cannot establish whether the station location, day, screenline or declared holdout is suitable.

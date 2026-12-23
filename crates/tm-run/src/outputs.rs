@@ -675,6 +675,7 @@ fn link_files(ctx: &RunContext<'_>, st: &RegionState) -> Result<LinkFigures> {
         "highway",
         "length_mi",
         "inside_region",
+        "assignable",
         "area_type",
         "lanes_ab",
         "lanes_ba",
@@ -751,6 +752,7 @@ fn link_files(ctx: &RunContext<'_>, st: &RegionState) -> Result<LinkFigures> {
             link.highway.clone(),
             link.length_mi.to_string(),
             link.inside_region.to_string(),
+            link.core.to_string(),
             link.area_type.label().into(),
             ab.lanes.to_string(),
             ba.map(|d| d.lanes.to_string()).unwrap_or_default(),
@@ -838,6 +840,14 @@ fn link_files(ctx: &RunContext<'_>, st: &RegionState) -> Result<LinkFigures> {
             figs.vmt_inside_park_ride += park_ride * link.length_mi;
         }
         props.insert("link_id".into(), serde_json::json!(link.id));
+        props.insert("a_node".into(), serde_json::json!(link.a_node));
+        props.insert("b_node".into(), serde_json::json!(link.b_node));
+        props.insert(
+            "inside_region".into(),
+            serde_json::json!(link.inside_region),
+        );
+        props.insert("assignable".into(), serde_json::json!(link.core));
+        props.insert("osm_way_ids".into(), serde_json::json!(link.osm_way_ids));
         props.insert(
             "name".into(),
             serde_json::json!(link.name.as_deref().unwrap_or_default()),

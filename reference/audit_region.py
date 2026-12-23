@@ -337,6 +337,21 @@ def check_capacity(row, classes, length, lanes, above):
     return total_lanes * length
 
 
+def check_road_identity(link, row, props):
+    """A matched site needs the same physical road, endpoints and travel direction."""
+    key = row["link_id"]
+    require(all(row[k] == link[k] for k in ("link_id", "a_node", "b_node", "two_way", "inside_region")),
+            f"Input and output road identity differ on link {key}")
+    for k in ("a_node", "b_node"):
+        require(type(props.get(k)) is int and props[k] == int(row[k]), f"Map {k} differs on link {key}")
+    for k in ("assignable", "inside_region"):
+        require(row[k] in ("true", "false") and props.get(k) is (row[k] == "true"),
+                f"Map {k} differs on link {key}")
+    ways = [int(v) for v in link["osm_way_ids"].split(";")]
+    require(props.get("osm_way_ids") == ways and all(type(v) is int for v in props["osm_way_ids"]),
+            f"Map OSM way IDs differ on link {key}")
+
+
 def check_roads(results, summary):
     collection = read_json(results / "link_volumes.geojson")
     features = {str(f["properties"]["link_id"]): f["properties"]
@@ -350,6 +365,7 @@ def check_roads(results, summary):
     above = Counter()
     require(summary["roads"]["capacity_hours_by_period"] == CAPACITY_HOURS,
             "Assignment capacity hours differ from Travel Model One")
+    network = None
     for row in rows(results / "link_volumes.csv"):
         key = row["link_id"]
         require(key in features, f"Duplicate or unmapped table link {key}")
@@ -357,6 +373,13 @@ def check_roads(results, summary):
         require(row.get("two_way") in ("true", "false"), f"Invalid two_way on link {key}")
         two_way = row["two_way"] == "true"
         require(props.get("two_way") is two_way, f"Map two_way missing or wrong on link {key}")
+        if "assignable" in row or "assignable" in props:
+            require("assignable" in row, f"Missing assignment flag in table on link {key}")
+            if network is None:
+                network = rows(results.parent / "inputs/network_links.csv")
+            link = next(network, None)
+            require(link is not None, f"Missing network record for link {key}")
+            check_road_identity(link, row, props)
         for field, value in row.items():
             if field.endswith("_ba") or "_ba_" in field:
                 require((value not in (None, "")) == two_way,
@@ -403,6 +426,8 @@ def check_roads(results, summary):
             sums["inside_region"] += daily * length
             sums["inside_region_residents"] += sum(classes.get(c, 0) for c in RESIDENT) * length
             sums["park_ride"] += classes.get("resident_park_ride", 0) * length
+    if network is not None:
+        require(next(network, None) is None, "The input network has extra links")
     require(not features, f"{len(features)} links are only in the map")
     require(not mismatches, f"Map differs from road table {dict(mismatches)}")
     require(collection.get("unrounded_traffic") is True, "Map lacks its precision flag")
@@ -579,6 +604,13 @@ def check_feedback_state(run, summary):
         for d in ("ab", "ba"):
             require(len(record[d]) == len(classes) and all(len(v) == len(network) for v in record[d]),
                     "Assignment dimensions do not match the road table")
+    if "assignable" in traffic[0]:
+        work_links = read_json(run / "work/state/network.json")["car"]["links"]
+        require(len(work_links) == len(traffic), "Saved road list has a different size")
+        for built, row in zip(work_links, traffic, strict=True):
+            require(str(built["id"]) == row["link_id"] and built["core"] is (row["assignable"] == "true"),
+                    f"Assignment eligibility differs on link {row['link_id']}")
+        del work_links
     for i, (link, row) in enumerate(zip(network, traffic, strict=True)):
         key = link["link_id"]
         require(link["two_way"] in ("true", "false")
