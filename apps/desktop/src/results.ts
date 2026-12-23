@@ -13,7 +13,7 @@ import { renderCountsPanel } from "./results-counts";
 import { boundaryExposure, fitLine } from "./evidence";
 import { comparisonPanel } from "./results-compare";
 import { pairsPanel } from "./results-pairs";
-import { mapsPanelShown, releaseMapsPanel, renderMapsPanel, showRouteExample } from "./results-maps";
+import { mapsPanelShown, releaseMapsPanel, renderMapsPanel, showCountMap, showRouteExample } from "./results-maps";
 
 const STORAGE_KEY = "tm-results-dir";
 
@@ -927,7 +927,15 @@ const VIEWS: View[] = [
   { id: "maps", title: "Maps", render: (p, r) => renderMapsPanel(p, r, appVersion), shown: mapsPanelShown },
   { id: "charts", title: "Charts", render: renderCharts },
   { id: "check", title: "Reality check", render: (p, r) => renderCheckPanel(p, r, inspectRoad(r, "check"), () => activate("counts", true)) },
-  { id: "counts", title: "Local counts", render: (p, r) => renderCountsPanel(p, r, inspectRoad(r, "counts")) },
+  { id: "counts", title: "Local counts", render: (p, r) => renderCountsPanel(p, r, {
+    inspect: inspectRoad(r, "counts"),
+    map: async (layer, role, opener) => {
+      // The initial Maps tab may still be loading its network.
+      await drawn.get("maps");
+      if (loaded !== r || !opener.isConnected || opener.closest("[hidden], details:not([open])")) return;
+      await showCountMap(layer, role, opener, verifiedConvergence(r.summary.convergence));
+    },
+  }) },
   { id: "sources", title: "Data sources", render: renderSources },
   { id: "model", title: "About this model", render: renderModel },
   { id: "notices", title: "Notices", render: renderNotices },

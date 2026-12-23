@@ -1644,7 +1644,7 @@ impl AppState {
             Some(expected),
         )
         .map_err(|e| e.to_string())?;
-        if save && args.get("map_role").is_some() {
+        if args.get("map_role").is_some() {
             let (role, name) = match arg_str(args, "map_role")? {
                 "calibration" => (tm_run::counts::Role::Calibration, "weekday-calibration"),
                 "holdout" => (tm_run::counts::Role::Holdout, "weekday-holdout"),
@@ -1652,6 +1652,9 @@ impl AppState {
             };
             Self::checked_report(&report, args)?;
             let layer = tm_run::counts::geojson(&dir, &report, role).map_err(|e| e.to_string())?;
+            if !save {
+                return Ok(layer);
+            }
             let bytes = serde_json::to_vec(&layer).map_err(|e| e.to_string())?;
             return Self::save_export(&dir, name, "geojson", &bytes);
         }
@@ -1690,7 +1693,9 @@ impl AppState {
     fn checked_report(report: &impl Serialize, args: &Value) -> Result<Vec<u8>, String> {
         let (bytes, hash) = Self::report_bytes(report)?;
         if hash != arg_str(args, "report_sha256")? {
-            return Err("The comparison changed. Review it again before exporting.".into());
+            return Err(
+                "The comparison changed. Review it again before mapping or exporting.".into(),
+            );
         }
         Ok(bytes)
     }

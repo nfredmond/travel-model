@@ -2,6 +2,7 @@
 // onto a transparent canvas avoids a glyph server and works offline.
 import type { Map as MapLibre } from "maplibre-gl";
 import type { GeoJSON } from "./api";
+import type { CountOverlay } from "./count-overlay";
 
 type Coord = [number, number];
 export type Box = [number, number, number, number];
@@ -214,6 +215,7 @@ export function scaleMiles(maxMiles: number): number | null {
 
 export class MapLabels {
   readonly canvas: HTMLCanvasElement;
+  counts?: CountOverlay;
   private readonly map: MapLibre;
   private readonly labels: () => Label[];
   private readonly selection: () => ReadonlySet<string>;
@@ -262,6 +264,7 @@ export class MapLabels {
     const ink = dark ? "#eef4fc" : "#263d4b";
     const paper = dark ? "#19242e" : "#ffffff";
     const boxes: Box[] = [[width - 58, 0, width, 93], [0, height - 44, 138, height]];
+    this.counts?.draw(map, g, dark, boxes);
     const drawn = new Set<string>();
     const center = map.getCenter().lng;
     const isPicked = (l: Label) => l.kind === "county" && selected.has(l.id);

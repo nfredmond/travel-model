@@ -5,6 +5,7 @@ import { count, el, fill, fixed, headRow, scrollTable } from "./dom";
 import { convergenceMessage, verifiedConvergence } from "./diagnostics";
 import { boundaryExposure, NO_THROUGH_NOTE, zeroMismatch } from "./evidence";
 import type { InspectRoad } from "./results-check";
+import type { CountLayer } from "./count-overlay";
 
 const HEADER = "site,source,date,hours,group,screenline,role,osm_way_id,link_id,a_node,b_node,direction,weekday_vehicles";
 const MAX_BYTES = 384 * 1024;
@@ -39,6 +40,10 @@ type Report = {
 };
 type Answer = { report: Report; report_sha256: string };
 type Request = { dir: string; expected_results_sha256: string; csv: string; csv_sha256: string };
+type Actions = {
+  inspect: InspectRoad;
+  map: (layer: CountLayer, role: Role, opener: HTMLElement) => Promise<void>;
+};
 
 function button(text: string, primary = false): HTMLButtonElement {
   return el("button", { text, class: primary ? "primary" : undefined, attrs: { type: "button" } });
@@ -50,7 +55,7 @@ function message(e: unknown): string {
 
 function numeric(n: number | null, percent = false): HTMLTableCellElement {
   if (n === null) return el("td", { class: "num", text: "n/a" });
-  const text = Math.abs(n) > 0 && Math.abs(n) < 0.05 ? (n < 0 ? ">−0.1 and <0" : "<0.1") : fixed(n, 1);
+  const text = Math.abs(n) > 0 && Math.abs(n) < 0.05 ? n.toPrecision(2).replace(/^-/, "−") : fixed(n, 1);
   return el("td", { class: "num", text: text + (percent ? "%" : "") });
 }
 
@@ -93,7 +98,7 @@ function planTable(plan: Plan): HTMLElement {
       cell(String(x.osm_way_id)), cell(String(x.link_id)), cell(`${x.a_node} to ${x.b_node}`), cell(x.direction), numeric(x.weekday_vehicles)]);
 }
 
-function roleReview(answer: Answer, role: Role, inspect: InspectRoad, request: Request): HTMLElement {
+function roleReview(answer: Answer, role: Role, actions: Actions, request: Request): HTMLElement {
   const { report, report_sha256 } = answer;
   const title = role === "holdout" ? "Holdout" : "Calibration";
   const rows = report.rows.filter(x => x.role === role);
@@ -116,9 +121,26 @@ function roleReview(answer: Answer, role: Role, inspect: InspectRoad, request: R
     text: `Observations on roads that share an OpenStreetMap way with a boundary station · ${count(nearby.length)}. Check for prior use of these counts before interpreting them.` }));
   if (matched.length) {
     const save = button(`Save matched ${role} links as GeoJSON`);
+    const view = button(`Map ${role} differences`, true);
     const status = el("p", { class: "hint url", attrs: { role: "status" } });
+    view.addEventListener("click", async () => {
+      view.disabled = save.disabled = true;
+      status.className = "hint url";
+      status.textContent = "Checking the report and reading matched roads…";
+      try {
+        const layer = await call<CountLayer>("run_counts", { ...request, report_sha256, map_role: role });
+        status.textContent = "Loading the map…";
+        await actions.map(layer, role, view);
+        status.textContent = "";
+      } catch (e) {
+        status.className = "notice url";
+        status.textContent = message(e);
+      } finally {
+        view.disabled = save.disabled = false;
+      }
+    });
     save.addEventListener("click", async () => {
-      save.disabled = true;
+      view.disabled = save.disabled = true;
       status.className = "hint url";
       status.textContent = "Rechecking the report and road geometry…";
       try {
@@ -128,10 +150,10 @@ function roleReview(answer: Answer, role: Role, inspect: InspectRoad, request: R
         status.className = "notice url";
         status.textContent = message(e);
       } finally {
-        save.disabled = false;
+        view.disabled = save.disabled = false;
       }
     });
-    parts.push(el("div", { class: "actions" }, save), status,
+    parts.push(el("div", { class: "actions" }, view, save), status,
       el("p", { class: "hint", text: "The layer contains site labels, sources and matched road segments. It does not locate the counter. AB and BA lines follow travel direction and can overlap. Filter by direction in GIS. Check reuse rights before sharing." }));
     parts.push(table(`${title} errors by road class · vehicles per weekday`,
       ["Coverage", "#Matched / listed", "#Mean observed", "#Mean model", "#Mean bias", "#Bias %", "#MAE", "#RMSE", "#RMSE %"],
@@ -160,7 +182,7 @@ function roleReview(answer: Answer, role: Role, inspect: InspectRoad, request: R
       if (x.road_class) {
         const locate = button(`Show link ${x.link_id}`);
         locate.setAttribute("aria-label", `Show link ${x.link_id} for ${x.site}, ${x.direction}, on the map`);
-        locate.addEventListener("click", () => inspect(x.link_id, `${x.site} · ${x.direction}${x.excluded ? " · excluded" : ""}`, locate));
+        locate.addEventListener("click", () => actions.inspect(x.link_id, `${x.site} · ${x.direction}${x.excluded ? " · excluded" : ""}`, locate));
         detail.append(el("div", {}, locate));
       }
       const road = [x.road_name, x.road_ref].filter(Boolean).join(" · ") || `Link ${x.link_id}`;
@@ -170,7 +192,7 @@ function roleReview(answer: Answer, role: Role, inspect: InspectRoad, request: R
   return el("div", { class: "count-results" }, ...parts);
 }
 
-function review(answer: Answer, request: Request, inspect: InspectRoad): HTMLElement {
+function review(answer: Answer, request: Request, actions: Actions): HTMLElement {
   const { report, report_sha256 } = answer;
   const title = el("h3", { text: "Weekday comparison", attrs: { tabindex: "-1" } });
   const status = el("p", { class: "hint", attrs: { role: "status" } });
@@ -199,14 +221,14 @@ function review(answer: Answer, request: Request, inspect: InspectRoad): HTMLEle
       el("p", { class: "url", text: `Report SHA-256 · ${report_sha256}` }),
     ));
   if (report.rows.some(x => x.role === "calibration")) {
-    box.append(el("h4", { text: "Calibration observations" }), roleReview(answer, "calibration", inspect, request));
+    box.append(el("h4", { text: "Calibration observations" }), roleReview(answer, "calibration", actions, request));
   }
   if (report.rows.some(x => x.role === "holdout")) {
     const reveal = el("details", { class: "holdout" },
       el("summary", { text: "Review holdout observations" }),
       el("p", { text: "The file declares these roles. The software cannot establish that the sites were independently withheld. If you change the model after inspecting these differences, reserve new observations for validation." }));
     reveal.addEventListener("toggle", () => {
-      if (reveal.open && !reveal.querySelector(".count-results")) reveal.append(roleReview(answer, "holdout", inspect, request));
+      if (reveal.open && !reveal.querySelector(".count-results")) reveal.append(roleReview(answer, "holdout", actions, request));
     });
     box.append(el("p", { class: "notice", text: "Keep holdout results closed until you finish calibration and freeze the model. A revised model needs a new independent check." }), reveal);
   }
@@ -215,7 +237,7 @@ function review(answer: Answer, request: Request, inspect: InspectRoad): HTMLEle
   return box;
 }
 
-export function renderCountsPanel(panel: HTMLElement, r: RunResults, inspect: InspectRoad): void {
+export function renderCountsPanel(panel: HTMLElement, r: RunResults, actions: Actions): void {
   const heading = el("h2", { text: "Local weekday counts" });
   if (!r.integrity.verified) {
     panel.replaceChildren(heading, el("p", { class: "notice", text: "The saved files could not be verified. Restore a complete copy of the original run before comparing counts. See Overview for the file check." }));
@@ -296,10 +318,14 @@ export function renderCountsPanel(panel: HTMLElement, r: RunResults, inspect: In
         try {
           const answer = await call<Answer>("run_counts", request);
           if (requestId !== serial) return;
-          results.replaceChildren(review(answer, request, inspect));
+          results.replaceChildren(review(answer, request, actions));
           actionStatus.textContent = "Comparison complete. No model file was changed.";
           actionStatus.className = "hint";
-          if (!panel.hidden) results.querySelector("h3")?.focus();
+          if (!panel.closest("[hidden]")) {
+            const heading = results.querySelector("h3");
+            heading?.focus({ preventScroll: true });
+            heading?.scrollIntoView({ block: "start" });
+          }
         } catch (e) {
           if (requestId !== serial) return;
           actionStatus.className = "notice";

@@ -27,6 +27,7 @@ import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import type { GeoJSON } from "./api";
+import type { CountOverlay } from "./count-overlay";
 import { bboxOf } from "./map";
 import { MapLabels, roads } from "./map-labels";
 
@@ -215,7 +216,7 @@ export class ResultMap {
     const roadLabels = roads(links);
     this.labels = new MapLabels(this.map, () => roadLabels);
     this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
-    this.map.getCanvas().setAttribute("aria-label", "Results map. Arrow keys move it; plus and minus zoom. The legend and the table below hold the same numbers.");
+    this.map.getCanvas().setAttribute("aria-label", "Results map. Arrow keys move it. Plus and minus zoom. The legend and the table below hold the same numbers.");
     this.ready = new Promise((resolve) => {
       const fail = (e: maplibregl.ErrorEvent) => {
         this.loadError = e.error.message;
@@ -249,6 +250,10 @@ export class ResultMap {
 
   /** The feature under a click: a road with a value near the point first, then the zone. */
   private pick(point: maplibregl.Point, at: [number, number]): void {
+    if (this.labels.counts) {
+      if (!this.labels.canvas.hidden) this.labels.counts.pick(point);
+      return;
+    }
     if (!this.view) return;
     let found: Picked | null = null;
     if (this.view.kind === "links") {
@@ -319,7 +324,7 @@ export class ResultMap {
     m.setPaintProperty("picked-ring", "circle-stroke-color", p.picked);
     const roadClass = ["match", ["get", "class"], "local", 0, "collector", 1, 2];
     m.setPaintProperty("road-base", "line-color", ["match", roadClass, 0, p.roads[0], 1, p.roads[1], p.roads[2]] as never);
-    if (view?.kind === "zones") {
+    if (view?.kind === "zones" && !this.labels.counts) {
       m.setPaintProperty(
         "zone-fill",
         "fill-color",
@@ -351,7 +356,9 @@ export class ResultMap {
       m.setPaintProperty("road-base", "line-opacity", 1);
       m.setPaintProperty("road-base", "line-width", ["match", roadClass, 0, 0.5, 1, 0.8, 1.1] as never);
       m.setPaintProperty("zone-line", "line-width", 0.5);
-      if (view) {
+      if (this.labels.counts) {
+        m.setLayoutProperty("road-value", "visibility", "none");
+      } else if (view?.kind === "links") {
         const value = ["to-number", ["get", view.property], 0];
         m.setFilter("road-value", [">", value, 0] as never);
         m.setLayoutProperty("road-value", "line-sort-key", value as never);
@@ -381,6 +388,50 @@ export class ResultMap {
 
   resize(): void {
     this.map.resize();
+  }
+
+  /** Lend the existing context to the modal review. Avoid a second copy
+   * of the network. Restore the previous camera, layer and selected road. */
+  async reviewCounts(host: HTMLElement, overlay: CountOverlay): Promise<() => void> {
+    await this.ready;
+    if (this.loadError || this.removed || !this.view || this.printing || this.labels.counts) {
+      throw Error("The map is unavailable or busy. Check Maps and try again.");
+    }
+    const m = this.map;
+    const node = m.getContainer();
+    const parent = node.parentElement!;
+    const next = node.nextSibling;
+    const canvas = m.getCanvas();
+    const label = canvas.getAttribute("aria-label")!;
+    const camera = { center: m.getCenter(), zoom: m.getZoom(), bearing: m.getBearing(), pitch: m.getPitch() };
+    const marks = ["road-picked", "zone-picked", "picked-ring"];
+    const restore = () => {
+      if (this.removed || this.labels.counts !== overlay) return;
+      this.labels.counts = undefined;
+      canvas.setAttribute("aria-label", label);
+      parent.insertBefore(node, next);
+      for (const id of marks) m.setLayoutProperty(id, "visibility", "visible");
+      m.jumpTo(camera);
+      void this.paint();
+      this.labels.draw();
+    };
+    this.labels.counts = overlay;
+    try {
+      for (const id of marks) m.setLayoutProperty(id, "visibility", "none");
+      canvas.setAttribute("aria-label", "Weekday count differences. Arrow keys move the map. Plus and minus zoom. Choose a movement and site above to read the numbers.");
+      host.append(node);
+      m.resize();
+      await this.paint();
+      this.labels.draw();
+      return restore;
+    } catch (error) {
+      restore();
+      throw error;
+    }
+  }
+
+  refreshCounts(): void {
+    if (!this.removed && this.labels.counts) this.labels.draw();
   }
 
   /** Frees the map and its drawing context, when another run is opened. */
@@ -417,7 +468,7 @@ export class ResultMap {
    */
   async exportPng(text: ExportText): Promise<string> {
     await this.ready;
-    if (this.removed || this.loadError) throw Error(this.loadError ?? "The map was closed.");
+    if (this.removed || this.loadError || this.labels.counts) throw Error(this.loadError ?? "Return to the regular map to export.");
     const light = PALETTES.light;
     // Re-render the actual vectors and label canvas for a legible print.
     // No live map transformation or camera change enters the saved view.

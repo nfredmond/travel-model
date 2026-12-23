@@ -1448,6 +1448,8 @@ fn local_counts_review_roles_first_and_export_only_the_exact_report() {
     args["report_sha256"] = json!("stale report");
     assert!(call(&s, "run_export_counts", args.clone()).is_err());
     args["map_role"] = json!("holdout");
+    // A screen map must use exactly the reviewed role and report, too.
+    assert!(call(&s, "run_counts", args.clone()).is_err());
     assert!(
         call(&s, "run_export_counts", args.clone())
             .unwrap_err()
@@ -1455,10 +1457,13 @@ fn local_counts_review_roles_first_and_export_only_the_exact_report() {
     );
     assert!(!run.join("exports").exists());
     args["report_sha256"] = result["report_sha256"].clone();
+    let preview = call(&s, "run_counts", args.clone()).unwrap();
+    assert!(!run.join("exports").exists());
     let layer = call(&s, "run_export_counts", args.clone()).unwrap();
     let path = layer["path"].as_str().unwrap();
     assert!(path.ends_with(".geojson"));
     let map: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(preview, map);
     assert_eq!(
         map["features"][0]["geometry"]["coordinates"][0],
         json!([-73., 43.])

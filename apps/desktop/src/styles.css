@@ -1407,3 +1407,62 @@ canvas.swatch {
 .pair-table th[scope="row"] { min-width: 12rem; }
 .pair-review details { border-top: 1px solid var(--rule); }
 .pair-review .actions { margin-top: 1rem; }
+
+/* Temporarily reuse the results map, with one observation role and
+   movement visible. The ordinary traffic legend stays with its layer. */
+.count-review > h3 { scroll-margin-top: 8rem; }
+.count-map {
+  background: var(--bg);
+  color: var(--text);
+  overflow-wrap: anywhere;
+  width: min(95vw, 84rem);
+  max-height: 94vh;
+  padding: 1rem 1.25rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--rule);
+  overscroll-behavior: contain;
+}
+.count-map::backdrop { background: rgb(4 18 28 / 70%); }
+.count-map-heading, .count-map-tools, .count-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem 1rem;
+}
+.count-map-heading h2 { margin: 0 auto 0 0; }
+.count-map > .hint { margin-block: 0.45rem; }
+.count-map-tools { border-block: 1px solid var(--rule); padding: 0.65rem 0; }
+.count-map-tools label { font-weight: 600; }
+.count-map-tools select { min-width: 0; max-width: 100%; }
+#count-location { flex: 1 1 13rem; }
+.count-map-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(16rem, 27vw, 21rem);
+  gap: 1rem;
+  margin-block: 1rem;
+}
+.count-map-host { min-width: 0; }
+.count-map-host .map { height: 100%; min-height: clamp(18rem, 56vh, 38rem); }
+.count-map-key h3 { margin: 0 0 0.65rem; }
+.count-map-key .hint { margin-block: 0.6rem; }
+.count-map > .hint:last-child { margin-bottom: 0; }
+.count-legend { gap: 0.35rem 0.85rem; font-size: 0.92rem; font-weight: 650; }
+.count-legend .under { color: #005092; }
+.count-legend .over { color: #a93808; }
+.count-legend .equal { color: var(--muted); }
+@media (prefers-color-scheme: dark) {
+  .count-legend .under { color: #7dcdff; }
+  .count-legend .over { color: #ffb477; }
+}
+.count-detail { padding: 0.8rem; background: var(--stripe); margin-block: 0.7rem; }
+.count-detail p, .count-detail dl { margin: 0; }
+.count-detail .hint:last-child { margin-bottom: 0; }
+.count-detail dl { display: grid; grid-template-columns: 1fr auto; gap: 0.3rem; }
+.count-detail dd { margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (max-width: 52rem) {
+  .count-map-body { grid-template-columns: minmax(0, 1fr); }
+  .count-map-tools { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+  .count-map-tools button { grid-column: 2; justify-self: start; }
+  .count-map { padding: 0.75rem; }
+  .count-map-host .map { min-height: 17rem; height: 42vh; }
+}

@@ -6,6 +6,8 @@
 // results/zone_summary.csv.
 
 import { call, type GeoJSON, type LayerFile, type RunResults } from "./api";
+import { reviewMap } from "./count-map";
+import type { CountLayer } from "./count-overlay";
 import { exportStatus, inputVintages } from "./diagnostics";
 import { bytes, count, el, fill, fixed, headRow, plural, scrollTable, utcMinute } from "./dom";
 import { bboxOf } from "./map";
@@ -272,6 +274,11 @@ let livePanel: AbortController | null = null;
 type ShowExample = (id: number, label: string, back: () => void, local: boolean) => Promise<void>;
 let locate: ShowExample | null = null;
 
+export async function showCountMap(layer: CountLayer, role: CountLayer["role"], opener: HTMLElement, converged: boolean): Promise<void> {
+  if (!liveMap) throw Error("The map could not be loaded. See Maps for details or use the tables and GeoJSON.");
+  await reviewMap(liveMap, layer, role, opener, converged);
+}
+
 export async function showRouteExample(id: number, label: string, back: () => void, local = false): Promise<void> {
   if (locate) await locate(id, label, back, local);
 }
@@ -434,6 +441,7 @@ export async function renderMapsPanel(panel: HTMLElement, r: RunResults, appVers
   };
   try {
     map = new ResultMap(mapBox, zoneFile.geojson, links.geojson, describe);
+    if (panel.hidden) mapBox.dataset.fitOnShow = "true";
     liveMap = map;
   } catch (error) {
     unavailable(error);
@@ -690,7 +698,7 @@ export async function renderMapsPanel(panel: HTMLElement, r: RunResults, appVers
     const button = el("button", { text: local ? "Back to local counts" : "Back to route comparison", attrs: { type: "button" } });
     button.addEventListener("click", back);
     const text = feature
-      ? local ? `${label} · Link ${id}. The map shows all directions combined.` : `Example link ${id} for ${label}. The table reports the combined difference across qualifying sections.`
+      ? local ? `${label} · Link ${id}. This traffic layer combines directions. The ring marks the link, not the counter.` : `Example link ${id} for ${label}. The table reports the combined difference across qualifying sections.`
       : `Daily traffic for link ${id} for ${label} is unavailable on this map.`;
     example.replaceChildren(el("p", {}, el("strong", { text: local ? "Local count. " : "HPMS comparison. " }), text), button);
     button.focus({ preventScroll: true });
@@ -709,5 +717,11 @@ export async function renderMapsPanel(panel: HTMLElement, r: RunResults, appVers
 
 /** Called when the Maps view is shown again, since a hidden map has no size. */
 export function mapsPanelShown(panel: HTMLElement): void {
-  if (panel.querySelector(".results-map")) liveMap?.resize();
+  const box = panel.querySelector<HTMLElement>(".results-map");
+  if (!box || !liveMap) return;
+  liveMap.resize();
+  if (box.dataset.fitOnShow) {
+    delete box.dataset.fitOnShow;
+    liveMap.fit();
+  }
 }
