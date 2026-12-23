@@ -457,7 +457,7 @@ pub fn fill(
             && ff[(z + i) * n + z + j].is_finite()
             && ff[(z + j) * n + z + i].is_finite()
     };
-    // Modlin's distribution equations seed the pairs NCHRP 716 allows.
+    // Modlin's distribution equations seed the pairs this model allows.
     let modlin = through::modlin_percent(stn, &setup.through_shares);
     let seed = |i: usize, j: usize| {
         if allowed(i, j) {
@@ -691,7 +691,7 @@ pub fn notices(say: &mut dyn FnMut(bool, &str, String), s: &ExternalSetup) {
         false,
         "through-trips",
         format!(
-            "The initial through shares are this app's assumptions. {NCHRP_716}, pp. 50–51, gives examples from a formula that also uses traffic and truck volumes. The report cautions against transferring through-trip tables. This app interpolates between the examples at 50,000 and 100,000 people, holds the endpoints outside this range and applies Interstate examples to all freeways and expressways. With {} people it starts at {:.0} percent for freeways and expressways and {:.0} percent for principal arterials. Other roads receive no through demand. Any direct freeway reservations documented separately replace these starting shares at both gates. Pairs of stations whose roads lead out of the region in directions less than {THROUGH_MIN_ANGLE_DEG:.0} degrees apart (the direction of each road's link across the county line) lead the same way and carry none (this program's judgment). Each remaining pair starts from Modlin's distribution equation for the destination station's class, from {}. The percentage of a station's through trips that go to another is -2.70 + 0.21 x the destination's through percentage + 67.86 when both stations are on the same numbered route, for a freeway or expressway destination, and -7.40 + 0.55 x the destination's through percentage + 45.62 x its share of the daily traffic at all stations + 24.68 on the same route, for a principal arterial destination. The run takes the mean of the two directions, clipped at zero (this program's judgment), so a pair on the same route starts several times heavier than a pair that changes routes, and a pair whose value is zero both ways carries none. {} The remaining table is balanced by the Fratar method in {} rounds: {} through vehicles a day asked for at the stations, {} carried{}. Each through trip passes two stations, so it is {} through trips a day, of which {} ({:.1} percent) run between stations on different routes.",
+            "The initial through shares are this app's assumptions. {NCHRP_716}, pages 50 and 51, gives examples from a formula that also uses traffic and truck volumes. The report cautions against transferring through-trip tables. This app interpolates between the examples at 50,000 and 100,000 people, holds the endpoints outside this range and applies Interstate examples to all freeways and expressways. With {} people it starts at {:.0} percent for freeways and expressways and {:.0} percent for principal arterials. The model excludes lower road classes from through pairs. The report also suggests considering short, logical paths on those roads. Review local routes before accepting a zero estimate. Any direct freeway reservations documented separately replace the starting shares at both gates. For other pairs, this model requires a path each way and more than {THROUGH_MIN_ANGLE_DEG:.0} degrees between the outward headings at the boundary. Each remaining pair starts from Modlin's distribution equation for the destination station's class, from {}. The percentage of a station's through trips that go to another is -2.70 + 0.21 x the destination's through percentage + 67.86 when both stations are on the same numbered route, for a freeway or expressway destination, and -7.40 + 0.55 x the destination's through percentage + 45.62 x its share of the daily traffic at all stations + 24.68 on the same route, for a principal arterial destination. The model clips each directional value at zero before taking the mean. A common route adds weight. A pair with zero weight in both directions carries no trips. {} The model balanced the remaining table by the Fratar method in {} rounds. The stations had a daily target of {} through crossings and the pairs accounted for {}{}. Each through trip passes two stations, so it is {} through trips a day, of which {} ({:.1} percent) run between stations on different routes.",
             thousands(s.population),
             100.0 * factors::through_share(factors::StationClass::Freeway, s.population),
             100.0 * factors::through_share(factors::StationClass::PrincipalArterial, s.population),
@@ -701,7 +701,7 @@ pub fn notices(say: &mut dyn FnMut(bool, &str, String), s: &ExternalSetup) {
             thousands(through_target),
             thousands(through_got),
             if through_got + 0.5 < through_target {
-                "; the rest could not be paired and stays with the stations' other traffic"
+                ". The rest could not be paired and stays with the stations' other traffic"
             } else {
                 ""
             },

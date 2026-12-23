@@ -145,9 +145,9 @@ impl StationClass {
     }
 }
 
-/// Whether through trips may use a station: NCHRP 716 (Section 4.6.1,
-/// "External-External Trips", p. 51) limits through-trip station pairs to
-/// highways that are Interstates, freeways, or principal arterials.
+/// This model restricts through trips to these station classes. NCHRP 716
+/// (Section 4.6.1, p. 50) also recommends considering short, logical paths
+/// involving lower-class roads. Such pairs are omitted here.
 pub fn carries_through_trips(class: StationClass) -> bool {
     matches!(
         class,
@@ -261,9 +261,9 @@ impl ModlinEquation {
     }
 }
 
-/// Two stations whose roads lead out of the region in directions less than
-/// this apart lead to the same general place, so no through trip runs
-/// between them (NCHRP 716 Figure 4.5 calls such a pair a "U-turn"). Each
+/// For ordinary station pairs the heading separation must exceed this
+/// angle. This is the model's approximation of an unlikely return toward
+/// the same place (NCHRP 716, pp. 50 and 51, Figure 4.5). Each
 /// road's direction is that of its link across the county line, from the
 /// inside end to the outside end. The angle is this program's judgment.
 pub const THROUGH_MIN_ANGLE_DEG: f64 = 60.0;

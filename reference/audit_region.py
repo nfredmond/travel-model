@@ -778,6 +778,19 @@ def demand_distances(run, zone_ids):
     return values
 
 
+def mode_group(mode):
+    if mode in ("DRIVEALONEFREE", "DRIVEALONEPAY"):
+        return "drive_alone"
+    if mode in ("SHARED2FREE", "SHARED2PAY", "SHARED3FREE", "SHARED3PAY"):
+        return "shared_ride"
+    if mode in ("WALK", "BIKE"):
+        return mode.lower()
+    if mode.startswith(("DRIVE_", "WALK_")):
+        return "transit"
+    require(mode in ("TAXI", "TNC_SINGLE", "TNC_SHARED"), f"Unclassified mode {mode}")
+    return "ride_hail"
+
+
 def check_demand(run, summary, *, working=False):
     """Recount the six regional travel modes before changes for boundary travel and trucks."""
     results = run / "results"
@@ -838,18 +851,6 @@ def check_demand(run, summary, *, working=False):
                 require(placed in zones, f"Unknown {column} for person {p}")
                 observed[placed][metric] += 1
     require(Counter(people.values()) == sizes, "Household sizes differ from the person table")
-
-    def mode_group(mode):
-        if mode in ("DRIVEALONEFREE", "DRIVEALONEPAY"):
-            return "drive_alone"
-        if mode in ("SHARED2FREE", "SHARED2PAY", "SHARED3FREE", "SHARED3PAY"):
-            return "shared_ride"
-        if mode in ("WALK", "BIKE"):
-            return mode.lower()
-        if mode.startswith(("DRIVE_", "WALK_")):
-            return "transit"
-        require(mode in ("TAXI", "TNC_SINGLE", "TNC_SHARED"), f"Unclassified mode {mode}")
-        return "ride_hail"
 
     # Count actual roster members rather than using the party size as the only evidence.
     rosters = defaultdict(set)
@@ -1182,7 +1183,8 @@ def check_county_rows(report, outgoing, incoming, years, gazetteer):
     counties = sorted(k for k in set(outgoing) | set(incoming) if incoming[k] or outgoing[k])
 
     def year(k):
-        return years.get(states[k[:2]])
+        require(len(k) == 5 and k.isascii() and k.isdigit(), f"Invalid county code {k}")
+        return years.get(states.get(k[:2]))
 
     def order(k):
         if year(k) is None:

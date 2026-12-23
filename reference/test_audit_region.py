@@ -18,6 +18,16 @@ def write_json(path, data):
 
 
 class CountyJobTests(unittest.TestCase):
+    def test_unknown_home_state_keeps_jobs_at_local_workplaces(self):
+        row = dict(geoid="78030", name=None, workplace_year=None,
+                   resident_jobs_there=None, local_jobs_held_by_their_residents=4)
+        result = dict(gazetteer_year=None, rows=[row])
+        self.assertEqual(audit.check_county_rows(
+            result, Counter(), Counter({"78030": 4}), {}, (None, {})), 1)
+        with self.assertRaises(ValueError):
+            audit.check_county_rows(result, Counter({"78030": 1}), Counter({"78030": 4}),
+                                    {}, (None, {}))
+
     def test_rebuild_directions_order_names_and_missing_workplace_year(self):
         rows = [
             dict(geoid="06001", name="Alameda County, CA", workplace_year=2024,

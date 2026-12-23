@@ -24,7 +24,23 @@ The [FHWA and Travel Model Improvement Program manual, second edition, September
 
 Miller, Anam, Amanin, Matteo and Barkley reviewed Virginia forecasts in [Transportation Research Record 2564, 2016, pp. 70 to 77](https://doi.org/10.3141/2564-08). The authors' [published abstract](https://api.crossref.org/works/10.3141/2564-08) reports how changing the error statistic, matching geometry or future inputs altered apparent accuracy. That evidence supports retaining the match, denominator and absolute errors alongside aggregates. It supplies no default tolerance for this application.
 
-The Transportation Research Board's National Cooperative Highway Research Program published [Report 716, Travel Demand Forecasting, 2012](https://doi.org/10.17226/14665) and [Report 765, Analytical Travel Forecasting Approaches for Project-Level Planning and Design, 2014](https://doi.org/10.17226/22366). The publisher records establish the titles and years. Full text was unavailable in this review. Keep any parameter with unresolved table, unit or transfer evidence flagged. The [factor register](../crates/tm-run/src/external/factors.rs) states the sources and uncertainties of the existing implementation.
+The Transportation Research Board's National Cooperative Highway Research Program published [Report 716, Travel Demand Forecasting, 2012](https://doi.org/10.17226/14665) and [Report 765, Analytical Travel Forecasting Approaches for Project-Level Planning and Design, 2014](https://doi.org/10.17226/22366). The review used the full text of Report 716 and the bibliographic record for Report 765. No parameters or acceptance limits were inferred from the latter.
+
+### What the model borrows from Report 716
+
+The [Kentucky Transportation Cabinet copy of Report 716](https://transportation.ky.gov/Planning/Documents/Travel%20Demand%20Forecasting.pdf#page=59) was checked on December 23, 2026. Use the printed page numbers. Section 4.6.1 on page 50 recommends identifying plausible through routes. It includes pairs of major highways and suggests considering short, logical paths even when a road has a lower classification. It cautions against transferring a through table from another region.
+
+The [station pairing rule](../crates/tm-run/src/external/through.rs) is more restrictive. It excludes a pair if either station falls below principal arterial. Ordinary pairs require a path each way and outward headings more than 60 degrees apart. The model handles qualifying counted freeway corridors separately. The roadway classes and angle are modeling assumptions. A zero through estimate can follow directly from them.
+
+| Printed source | Comparison with the [factor register](../crates/tm-run/src/external/factors.rs) | Limit on use |
+| --- | --- | --- |
+| Page 51, examples for populations of 50,000 and 100,000 | Approximately 70% and 50% for Interstates and 30% and 10% for principal arterials | The cited formula also uses traffic volume and truck share. The model interpolates by population, holds the endpoints and extends the Interstate examples to other freeways and expressways. |
+| Page 42, table 4.4, all person trips, home-based nonwork, model 3 | The four rates agree at 0.7 per household and 0.7, 8.4 and 3.5 per basic, retail and service job, respectively | The table summarizes two metropolitan models for this row. Travel Model uses the rates as relative weights for external nonwork destinations. |
+| Page 47, table 4.5, small MPO 1 | The home-based nonwork gamma coefficients agree at −1.017 and −0.079 for time in minutes | A borrowed distribution can misrepresent the distance travelers will accept. |
+| Page 61, table 4.16, 2009 National Household Travel Survey | Daily home-based work occupancy agrees at 1.10 people per vehicle | Local direction, period and carpool occupancy can differ. |
+| Page C-23, table C.11, 2009 survey, weekday auto modes | All 96 hourly entries agree for travel from home to work, travel home from work, nonhome-based trips and all trips. | Using the nonhome-based auto profile for business-day trucks is a proxy. Survey timing does not establish a local truck peak. |
+
+Agreement verifies transcription only. Review station movements, travel times and through shares before changing these assumptions or using a boundary estimate to recommend a project.
 
 ## Data and recovery
 

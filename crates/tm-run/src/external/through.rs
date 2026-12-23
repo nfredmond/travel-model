@@ -3,12 +3,12 @@
 //! Each starting target uses this model's share by road class and population,
 //! informed by the examples in NCHRP 716 ([`super::factors::through_share`]).
 //! Counted freeway corridors can replace the initial targets at both ends
-//! ([`super::corridor`]). Station pairs follow NCHRP 716
-//! (Section 4.6.1, p. 51): both roads must be Interstates, freeways, or
-//! principal arterials, and pairs leading to the same general place
-//! ("U-turn" pairs) are left out, here when the roads lead out of the
-//! region in directions less than [`super::factors::THROUGH_MIN_ANGLE_DEG`]
-//! apart. A pair with no drive path through the region is left out too.
+//! ([`super::corridor`]). The ordinary pairing rule requires a freeway,
+//! expressway or principal arterial at each end, a heading separation
+//! greater than [`super::factors::THROUGH_MIN_ANGLE_DEG`] and a drive path
+//! in each direction. The class and angle restrictions are assumptions.
+//! NCHRP 716 (Section 4.6.1, pp. 50 and 51) also suggests short, logical
+//! paths involving lower-class roads. The model excludes these pairs.
 //!
 //! **Which pairs carry the trips.** The Fratar seed of each allowed pair is
 //! Modlin's (1982) distribution equation ([`modlin_seed`], with the

@@ -133,17 +133,24 @@ impl LodesSplit {
             if outgoing == 0.0 && incoming == 0.0 {
                 continue;
             }
-            let state = tm_data::region::CountyFips::from_geoid(id).ok()?.state;
-            let missing = basis.missing_states.iter().any(|s| s == state.usps());
-            let workplace_year = if missing {
-                None
-            } else {
-                basis
-                    .earlier_states
-                    .iter()
-                    .find(|s| s.usps == state.usps())
-                    .map_or(Some(basis.study_year), |s| s.year)
-            };
+            if id.len() != 5 || !id.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            // A local workplace file can include a home outside the list of
+            // jurisdictions we can query for the opposite direction.
+            let workplace_year = tm_data::region::StateFips::new(&id[..2])
+                .ok()
+                .filter(|state| !basis.missing_states.iter().any(|s| s == state.usps()))
+                .and_then(|state| {
+                    basis
+                        .earlier_states
+                        .iter()
+                        .find(|s| s.usps == state.usps())
+                        .map_or(Some(basis.study_year), |s| s.year)
+                });
+            if workplace_year.is_none() && outgoing != 0. {
+                return None;
+            }
             rows.push(OutsideCounty {
                 geoid: id.to_owned(),
                 name: names
@@ -670,6 +677,24 @@ pub(crate) mod tests {
         let absent = split_lodes(&region, &lodes, None, &zones).unwrap();
         assert!(absent.outside_counties(Some(&names)).is_none());
         assert!(LodesSplit::default().outside_counties(None).is_none());
+    }
+
+    #[test]
+    fn unlisted_home_state_keeps_inbound_jobs_without_guessing_outbound_jobs() {
+        let (region, lodes, outbound, zones) = sample();
+        let mut split = split_lodes(&region, &lodes, Some(&outbound), &zones).unwrap();
+        split.live_outside[0].insert("78030".into(), 4.);
+        let rows = split.outside_counties(None).unwrap().rows;
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[2].geoid, "78030");
+        assert_eq!(rows[2].local_jobs_held_by_their_residents, 4.);
+        assert_eq!(rows[2].resident_jobs_there, None);
+        assert_eq!(rows[2].workplace_year, None);
+        split.work_outside[1].insert("78030".into(), 1.);
+        assert!(split.outside_counties(None).is_none());
+        split.work_outside[1].remove("78030");
+        split.live_outside[0].insert("78ABC".into(), 1.);
+        assert!(split.outside_counties(None).is_none());
     }
 
     #[test]
