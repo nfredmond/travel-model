@@ -28,6 +28,8 @@ Use the [development record](milestone.md) to distinguish completed tests from p
 
 ## 0.3 proposal. Road changes and boundary tests
 
+**First correction.** Stop treating a divided freeway that leaves the region and returns as a gateway. Follow each carriageway in its direction of travel before joining crossings. Keep true gateways where a vehicle can turn around outside and where a road weaves along the line. See the [known defect](milestone.md#known-defect).
+
 **Decision.** Can the model identify a credible rerouting response to a closure? A closure provides an observable test. A prohibited movement must carry zero vehicles, displaced travel must be accounted for and an unaffected control should remain unchanged when its costs and demand stay fixed.
 
 1. Record a baseline manifest, build, crosswalk, network, pack, observed data roles and fixed coefficients. Clone the scenario by reference. Store a versioned change file with the parent signature, affected link, ordered nodes, way, direction, prior value, new value, source and reason. Reject a stale match or contradictory changes. Keep the original run immutable.

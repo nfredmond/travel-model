@@ -59,6 +59,8 @@ The [independent audit](../reference/audit_region.py) with `--cache` rebuilds th
 
 The current engine checks the original study, donor pack and required working inventory before gathering data. It checks them again before export. Each successful comparison gets a separate `exports/check-*` folder with `reality_check.json`, `digest.json`, `observations.json`, `notices.json` and `comparison.json`. The last file ties the receipt to the model, comparison build, pack, original manifest and individual export bytes. A folder ending in `.partial` is incomplete. A terminated write can leave one behind.
 
+For adjusted studies, read the original fitted sources and values in `inputs/adjusted_constants/adjustment.json`. The new comparison marks a target only if its table, vintage and all fitted observations agree with the first pass. Mode shares use the same five groups after rescaling. A difference within one vintage also matters. `adjustment.unconfirmed_targets` lists original targets that have changed or lack evidence. They are omitted from both `targets` and `checks`. These observations may overlap the originals. Missing comparisons still appear in `not_run`.
+
 For older studies without working hashes, first seek an intact copy and original build. If an exploratory reconstruction is still useful, name the cache explicitly and use `--allow-unverified-work`. Report the unverified status. This switch does not excuse a changed saved result. The original 0.1.0 CLI could replace the initial comparison and manifest. Preserve a trusted copy before working with that version.
 
 The ordinary `verify` command checks the original model inputs and outputs. It excludes later exports and can still pass if working files are missing or changed. The `check` command verifies those working files before it repeats the comparison. When reviewing a comparison, save the SHA-256 of its `comparison.json` separately. To [check that export](../reference/audit_comparison.py) again, set `$comparison` to its folder and `$recordedHash` to the saved value. Use the cache from the comparison date.
@@ -67,7 +69,7 @@ The ordinary `verify` command checks the original model inputs and outputs. It e
 python -B reference/audit_comparison.py $run $comparison --expect-receipt $recordedHash --cache $cache
 ```
 
-Check `trusted_receipt_matched` and `working_files_verified_at_original_run` separately. An earlier study can match a later receipt without establishing what the working files held when the original model ran. A valid receipt also leaves the accuracy of the model an open question.
+Check `trusted_receipt_matched` and `working_files_verified_at_original_run` separately. On an adjusted study, compare `confirmed_target_groups` with the original groups and review every unconfirmed measure. An earlier study can match a later receipt without establishing what the working files held when the original model ran. A valid receipt also leaves the accuracy of the model an open question.
 
 ## Review a local observation file
 
@@ -91,7 +93,7 @@ $review = @('counts', '--file', $csv, '--run', $run, '--expect', $plan.csv_sha25
 
 Output redirection replaces the named destination. Use a new name for each review. Export `holdout` separately after the model is fixed. Exporting a role with no matched observations is an error. The JSON report contains **all** submitted records, including reserved data. Keep it with the custodian. Retain the original CSV because the hash covers exact bytes, including line endings. The app uses pasted text after the browser normalizes line endings.
 
-- `travel-model.weekday-counts.v1` includes the study, CSV, network and map identities, status, convergence, every row and exclusion, coverage, class summaries and complete listed screenlines. The assignment eligibility flag is unknown on older studies. A zero flow stays in the error measures if the movement matched.
+- `travel-model.weekday-counts.v1` includes the study, CSV, network and map identities, status, convergence, every row and exclusion, coverage, class summaries and complete listed screenlines. Read `unassignable_links` and `unassignable_observations` in each summary. They count otherwise eligible locations that the assignment could not use. The assignment eligibility flag is unknown on older studies. A zero flow stays in the error measures if the movement matched.
 - `travel-model.weekday-links.v1` keeps only matched lines in one role. BA reverses the stored geometry. A two-way total has no direction of flow even though its geometry follows AB. The `sampling_group` field avoids a reserved database name. Keep `seed` as text. Verify large identifiers when importing into a database. Review the corresponding JSON for exclusions and definitions.
 
 ## Pair borrowed and adjusted studies
@@ -104,7 +106,7 @@ $arguments = foreach ($folder in $folders) { '--run'; $folder }
 & $cli pairs @arguments > 'C:\study\pairs.json'
 ```
 
-`travel-model.adjustment-pairs.v1` checks each inventory, engine build, settings, source evidence, pack, road network, zone crosswalk, adjustment settings, observation targets and HPMS coverage. It checks the common input tables within each seed. It orders pairs by numeric seed and carries the original results and manifest hashes. Identical folders in reverse argument order must give the same bytes. A missing pair or incompatible frame stops the comparison. A missing outcome suppresses that measure's summary. The app cannot detect a complete pair omitted from the protocol.
+`travel-model.adjustment-pairs.v1` checks each inventory, engine build, settings, source evidence, pack, road network, zone crosswalk, adjustment settings, observation targets and HPMS coverage. It checks the common input tables within each seed. It orders pairs by numeric seed and carries the original results and manifest hashes. Identical folders in reverse argument order must give the same bytes. A missing pair or incompatible frame stops the comparison. A missing outcome suppresses that measure's summary. An absent transit share counts as zero only if the detailed trip modes account for the positive person trip total and reproduce the saved mode groups. Different target vintages block pairing, even when values coincide. The app cannot detect a complete pair omitted from the protocol.
 
 The final adjustment refits each seed. Compare sign, size, variability and all convergence warnings. A better absolute matched-VMT gap can coexist with worse section RMSE. Do not interpret a change in the **signed** VMT gap as an improvement without checking both values against zero.
 
