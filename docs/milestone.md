@@ -63,7 +63,7 @@ The model joins crossings of the same road within 2 kilometers into one station.
 
 A dropped gateway removes its commuters, trucks, nonwork and through trips. A false gateway adds outside trips that do not exist. Trips that start or end at another gateway cannot pass it, including commuters and trucks. Some use nearby ramps instead, and the model does not count ramps that cross the boundary. The run notice says that a removed road "leaves the region and comes back." Treat that as an inference.
 
-**The published Washington County, Vermont example is affected.** On December 23, a rerun of that county with the current engine removed both southern gateways on Interstate 89, although the road continues south. Version 0.1.0 has the same rule. The original run was not available to confirm its stations. Treat the published traffic map and the -6.6% comparison as affected. The other two published studies have not been checked for this defect. A completed regional study elsewhere found a false freeway gateway.
+**The published Washington County, Vermont example is affected.** On December 23, a rerun of that county with the current engine removed both southern gateways on Interstate 89, although the road continues south. The 0.1.0 engine, rebuilt from its release tag, removed the same two gateways on the same data. Both checks used two iterations, and the original run folder was not available. Treat the published traffic map and the -6.6% comparison as affected. The other two published studies have not been checked for this defect. A completed regional study elsewhere found a false freeway gateway.
 
 Small test networks reproduced the cases in the table, except a road that changes its name. That case follows from the code. The fitted targets can all pass with either error present. Until it is fixed, follow the [gateway check](local-evaluation.md#boundary-demand) for every study.
 
@@ -73,7 +73,7 @@ Three review rounds ended without approval. In the last round, one reviewer appr
 
 ## Next decisions
 
-1. Fix the station rule first. Use the [acceptance cases](roadmap.md#03-proposal-road-changes-and-boundary-tests) on every eligible road class. Rerun one regional pair and the Washington County example with only that change. Decide whether to add a warning to the public website and the 0.1.0 release page now.
+1. Fix the station rule first. Use the [acceptance cases](roadmap.md#03-proposal-road-changes-and-boundary-tests) on every eligible road class. Rerun one regional pair and the Washington County example with only that change. A warning for the public website and the 0.1.0 release page is drafted and waits for the owner's approval.
 2. Before publishing, verify the exact revision, both Windows installer paths, accessibility and the download experience. Confirm the [distribution checklist](distribution.md) and any outstanding independent review objections. Keep the earlier download available.
 3. For a local application, decide whether the observation set is suitable. Exclude direct and indirect calibration inputs before claiming any independent test. Resolve unrealistic route access, missing markets and large directional errors before fitting more terms.
 4. The proposed experiment after that is a reversible one-direction road closure with fixed coefficients, an unmodified control, a disconnected case and a measured detour. Follow the [acceptance tests](roadmap.md). No project impact, induced demand, safety or policy forecast has been demonstrated.
