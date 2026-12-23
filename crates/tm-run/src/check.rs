@@ -1716,6 +1716,21 @@ fn repeat_check(
     progress: &mut dyn FnMut(&str),
 ) -> Result<CheckReport> {
     let dir = &opts.run_dir;
+    // An empty folder or a paused run is a usage error. Check for the
+    // completion records without reading any unverified study contents.
+    for (name, reason) in [
+        ("run.json", "run.json"),
+        ("summary.json", "summary.json (the run did not finish)"),
+        (
+            "manifest.json",
+            "manifest.json (no original file checksums)",
+        ),
+    ] {
+        let path = dir.join(name);
+        if !path.try_exists().map_err(|e| RunError::io(&path, e))? {
+            return Err(not_a_run(dir, reason));
+        }
+    }
     progress("verifying the saved study and reconstruction files");
     let evidence = refresh::Evidence::read(opts, legacy)?;
     let (model, region) = read_saved_model(dir, &opts.pack_dir, progress)?;
