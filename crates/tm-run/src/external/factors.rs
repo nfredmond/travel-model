@@ -276,6 +276,10 @@ pub const SAME_ROAD_JOIN_M: f64 = 2_000.0;
 /// Carriageways of a divided road, or unnamed crossings of one class,
 /// closer than this are one station, meters. This program's judgment.
 pub const CARRIAGEWAY_JOIN_M: f64 = 300.0;
+/// The two directions of one road are one station when they leave the region
+/// within this distance of each other, meters: the distance roads are mapped
+/// past the county line. This program's judgment.
+pub const OPPOSITE_JOIN_M: f64 = 5_000.0;
 
 // ------------------------------------------------------------- non-work
 

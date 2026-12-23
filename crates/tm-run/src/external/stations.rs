@@ -2,9 +2,11 @@
 //! into one station per road, with a daily volume from the HPMS count there
 //! or a stated default.
 //!
-//! **Which crossings.** The network builder keeps every car link that
-//! crosses the counties' outline and lists it
-//! (`tm_roadnet::BoundaryCrossing`). A crossing becomes part of a station
+//! **Which crossings.** The network builder keeps and lists every car link
+//! by which a road leaves the study area (`tm_roadnet::BoundaryCrossing`). A
+//! road that leaves the counties and only comes back is not a way out, and a
+//! main road that such a road meets outside can be (`tm_roadnet::outside`).
+//! A crossing becomes part of a station
 //! when its road is a freeway, expressway, arterial, or collector in
 //! OpenStreetMap terms. Ramps are left out (the mainline beside them is a
 //! station), and so are local roads, which HPMS does not count and which
@@ -13,11 +15,16 @@
 //! **One station per road.** Crossings of one road (same route number, or
 //! same name when there is no route number) within
 //! [`SAME_ROAD_JOIN_M`] of each other are one station: the two carriageways
-//! of a divided highway, or a road that dips out of the county and back.
+//! of a divided highway, or both ways out along a main road that crosses an
+//! outside stretch.
+//! The two directions of a divided road can leave farther apart, where one of
+//! them weaves over the line. A group that only leads out and one of the same
+//! road that only leads in are one station within [`OPPOSITE_JOIN_M`].
 //! Freeway or expressway crossings within [`CARRIAGEWAY_JOIN_M`] are one
 //! station whatever their names, and so are unnamed crossings of one class.
-//! The station sits at the mean of its crossing points and connects to the
-//! outer node of each of its links.
+//! The station sits at the mean of its crossing points (of the group nearer
+//! the region's center, when two directions join) and connects to the outer
+//! node of each of its links.
 //!
 //! **Volume.** The HPMS count section nearest the station, within
 //! [`COUNT_SEARCH_M`], on the station's road (its matched model link is one
@@ -39,7 +46,9 @@ use tm_data::hpms::{HpmsRegion, HpmsSection};
 use tm_roadnet::geom::haversine_m;
 use tm_roadnet::{FacilityClass, LonLat, RoadNetwork};
 
-use super::factors::{CARRIAGEWAY_JOIN_M, COUNT_SEARCH_M, SAME_ROAD_JOIN_M, StationClass};
+use super::factors::{
+    CARRIAGEWAY_JOIN_M, COUNT_SEARCH_M, OPPOSITE_JOIN_M, SAME_ROAD_JOIN_M, StationClass,
+};
 
 /// The HPMS count a station's volume comes from.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -87,8 +96,9 @@ pub struct Station {
     #[serde(default)]
     pub road_key: Option<String>,
     /// The direction the road leads out of the region at the station: the
-    /// mean of its crossing links' unit vectors from inner to outer node
-    /// (east, north).
+    /// sum of its crossing links' unit vectors from inner to outer node
+    /// (east, north). Where those point different ways (a main road that
+    /// leaves in both directions), the direction from the region's center.
     #[serde(default)]
     pub heading: (f64, f64),
 }
@@ -199,6 +209,7 @@ pub fn group_crossings(
         highway: String,
         key: Option<String>,
         label: String,
+        outward: Option<bool>,
     }
     let mut cands: Vec<Cand> = Vec::new();
     for c in &net.boundary_crossings {
@@ -227,6 +238,7 @@ pub fn group_crossings(
                     }
                 },
                 point: c.point,
+                outward: c.outward,
                 class,
                 highway: l.highway.clone(),
                 key: road_key(&l.route_ref, &l.name),
@@ -274,17 +286,57 @@ pub fn group_crossings(
         let r = root(&mut parent, i);
         groups.entry(r).or_default().push(i);
     }
-    let mut out = Vec::new();
-    for (k, (_, members)) in groups.into_iter().enumerate() {
+    let mean = |members: &[usize]| {
         let (mut lon, mut lat) = (0.0, 0.0);
-        for &m in &members {
+        for &m in members {
             lon += cands[m].point.lon;
             lat += cands[m].point.lat;
         }
-        let location = LonLat {
+        LonLat {
             lon: lon / members.len() as f64,
             lat: lat / members.len() as f64,
-        };
+        }
+    };
+    // The two directions of one road that leave apart from each other, the
+    // nearest pairs first.
+    let all = |members: &[usize], out: bool| {
+        members.iter().all(|&m| cands[m].outward == Some(out)) && cands[members[0]].key.is_some()
+    };
+    let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
+    for (&a, x) in groups.iter().filter(|g| all(g.1, true)) {
+        for (&b, y) in groups.iter().filter(|g| all(g.1, false)) {
+            let d = haversine_m(mean(x), mean(y));
+            if cands[a].key == cands[b].key && d <= OPPOSITE_JOIN_M {
+                pairs.push((d, a, b));
+            }
+        }
+    }
+    pairs.sort_by(|x, y| x.0.total_cmp(&y.0).then((x.1, x.2).cmp(&(y.1, y.2))));
+    let mut places: BTreeMap<usize, LonLat> = groups
+        .iter()
+        .map(|(&k, members)| (k, mean(members)))
+        .collect();
+    for (_, a, b) in pairs {
+        if !(groups.contains_key(&a.min(b)) && places.contains_key(&a.max(b)))
+            || !all(&groups[&a], true)
+            || !all(&groups[&b], false)
+        {
+            continue;
+        }
+        let (keep, drop) = (a.min(b), a.max(b));
+        let joined = groups.remove(&drop).expect("an unpaired group");
+        let place = places.remove(&drop).expect("a place for each group");
+        if haversine_m(center, place) < haversine_m(center, places[&keep]) {
+            places.insert(keep, place);
+        }
+        groups
+            .get_mut(&keep)
+            .expect("an unpaired group")
+            .extend(joined);
+    }
+    let mut out = Vec::new();
+    for (k, (root, members)) in groups.into_iter().enumerate() {
+        let location = places[&root];
         // The highest class among the members, and the first member's road.
         let best = members
             .iter()
@@ -301,6 +353,10 @@ pub fn group_crossings(
         for &m in &members {
             hx += cands[m].heading.0;
             hy += cands[m].heading.1;
+        }
+        // Under half the length of parallel vectors: no one direction.
+        if (hx * hx + hy * hy).sqrt() < 0.5 * members.len() as f64 {
+            (hx, hy) = offset;
         }
         out.push(Station {
             id: first_id + k as i64,
@@ -324,64 +380,26 @@ pub fn group_crossings(
     (out, skipped)
 }
 
-/// Pairs of stations where one road leaves the region and comes back: from
-/// one station's outer ends, the road (same route number or name) runs
-/// outside the counties, link by link, to the other station's outer end.
-/// Such a road carries no traffic to or from the outside world at either
-/// crossing (any road leading on from its outside stretch would have been a
-/// dead end in the network and pruned), so neither crossing is a station.
-/// A pair `(a, a)` is one station whose own crossings join outside.
-pub fn dips(net: &RoadNetwork, stations: &[Station]) -> Vec<(usize, usize)> {
-    let mut by_node: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
-    for (k, l) in net.car.links.iter().enumerate() {
-        by_node.entry(l.a_node).or_default().push(k);
-        by_node.entry(l.b_node).or_default().push(k);
+/// The roads that leave the counties and come back, one label each, with
+/// the edge they are on and the length of the longest path.
+pub fn returning_roads(net: &RoadNetwork, center: LonLat) -> Vec<String> {
+    let mut longest: BTreeMap<String, f64> = BTreeMap::new();
+    for s in &net.outside_roads.stretches {
+        let at = offset_m(
+            center,
+            LonLat {
+                lon: 0.5 * (s.from.lon + s.to.lon),
+                lat: 0.5 * (s.from.lat + s.to.lat),
+            },
+        );
+        let label = format!("{} ({} edge", s.road, side_of(at.0, at.1));
+        let l = longest.entry(label).or_default();
+        *l = l.max(s.length_mi);
     }
-    let crossing: std::collections::BTreeSet<i64> =
-        net.boundary_crossings.iter().map(|c| c.link_id).collect();
-    let reach = |seeds: &[i64], key: &String| {
-        let mut seen: std::collections::BTreeSet<i64> = seeds.iter().copied().collect();
-        let mut stack: Vec<i64> = seeds.to_vec();
-        while let Some(node) = stack.pop() {
-            for &k in by_node.get(&node).map(Vec::as_slice).unwrap_or(&[]) {
-                let l = &net.car.links[k];
-                if l.inside_region
-                    || crossing.contains(&l.id)
-                    || road_key(&l.route_ref, &l.name).as_ref() != Some(key)
-                {
-                    continue;
-                }
-                let next = if l.a_node == node { l.b_node } else { l.a_node };
-                if seen.insert(next) {
-                    stack.push(next);
-                }
-            }
-        }
-        seen
-    };
-    let mut out = Vec::new();
-    for (a, sa) in stations.iter().enumerate() {
-        let Some(key) = &sa.road_key else { continue };
-        // One station whose own crossings join outside (a two-way road that
-        // dips out and back within the joining distance). Divided freeway
-        // carriageways never share a link, so they are not caught here.
-        if sa.class != StationClass::Freeway
-            && sa.nodes.len() > 1
-            && reach(&sa.nodes[..1], key)
-                .iter()
-                .any(|n| sa.nodes[1..].contains(n))
-        {
-            out.push((a, a));
-            continue;
-        }
-        let seen = reach(&sa.nodes, key);
-        for (b, sb) in stations.iter().enumerate().skip(a + 1) {
-            if sb.road_key.as_ref() == Some(key) && sb.nodes.iter().any(|n| seen.contains(n)) {
-                out.push((a, b));
-            }
-        }
-    }
-    out
+    longest
+        .into_iter()
+        .map(|(label, mi)| format!("{label}, {mi:.1} mi)"))
+        .collect()
 }
 
 /// Distance from a point to a polyline, meters (planar, near the point).

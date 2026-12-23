@@ -214,6 +214,15 @@ fn inventory_groups_contiguous_hpms_sections_and_rejects_partial_matches() {
     assert_eq!(corridor.ramp_aadt, 1400);
     assert_eq!(corridor.conditional_minimum, 4550.);
     assert_eq!(corridor.ramps[0].objectids, [100, 101]);
+    // One roadway leaves the counties and comes back on the way.
+    let mut weaving = net.clone();
+    let middle = &mut weaving.car.links[1];
+    (middle.inside_region, middle.crosses_boundary) = (false, true);
+    let cut = identify(&stations, &weaving, &hpms, &matched);
+    assert!(cut.corridors.is_empty(), "{:?}", cut.corridors);
+    weaving.outside_roads.links = vec![2];
+    let whole = identify(&stations, &weaving, &hpms, &matched);
+    assert_eq!(whole.corridors, actual.corridors);
     for defect in 0..9 {
         let mut data = matched.clone();
         let mut st = stations.clone();

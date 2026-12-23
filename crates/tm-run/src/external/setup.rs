@@ -194,26 +194,9 @@ pub fn build(ctx: &mut RunContext<'_>, st: &RegionState) -> Result<(ExternalSetu
         lat: cy / z as f64,
     };
     setup.crossings = net.boundary_crossings.len();
-    let (found_all, skipped) = stations::group_crossings(net, z as i64 + 1, center);
+    let (mut found, skipped) = stations::group_crossings(net, z as i64 + 1, center);
     setup.crossings_skipped = skipped;
-    // A road that leaves and comes back is not a way out.
-    let pairs = stations::dips(net, &found_all);
-    let mut dip = vec![false; found_all.len()];
-    for (a, b) in &pairs {
-        dip[*a] = true;
-        dip[*b] = true;
-    }
-    let mut found = Vec::new();
-    for (k, s) in found_all.into_iter().enumerate() {
-        if dip[k] {
-            setup.dips_dropped.push(s.label());
-        } else {
-            found.push(s);
-        }
-    }
-    for (k, s) in found.iter_mut().enumerate() {
-        s.id = z as i64 + 1 + k as i64;
-    }
+    setup.returning_roads = stations::returning_roads(net, center);
     // Each station must serve at least one zone in both directions.
     // In a region split by a bay or a county line, requiring access to
     // every zone would wrongly discard valid stations on each shore.
@@ -596,14 +579,14 @@ pub fn notices(say: &mut dyn FnMut(bool, &str, String), s: &ExternalSetup) {
             factors::CARRIAGEWAY_JOIN_M
         ),
     );
-    if !s.dips_dropped.is_empty() {
+    if !s.returning_roads.is_empty() {
         say(
             false,
             "external-stations",
             format!(
-                "{} crossing(s) are not stations because their road leaves the region and comes back, outside the counties the whole way between them, so traffic on it does not go to or come from the outside world there: {}.",
-                s.dips_dropped.len(),
-                s.dips_dropped.join("; ")
+                "{} road(s) leave the counties and come back within the mapped area, so the places where they cross are not stations: {}. The model treats each outside stretch as part of the study area. A freeway, expressway or principal arterial that leads away from a stretch gets a station there, unless it already has one at the county line. Smaller roads that lead away from a stretch do not, so their traffic is missing. Check these roads on a map.",
+                s.returning_roads.len(),
+                s.returning_roads.join("; ")
             ),
         );
     }

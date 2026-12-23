@@ -31,6 +31,7 @@
 pub mod build;
 pub mod defaults;
 pub mod geom;
+pub mod outside;
 pub mod report;
 pub mod skims;
 pub mod sources;
@@ -41,11 +42,11 @@ pub mod zones;
 
 pub use build::{
     AkcelikCurve, AreaTypeZone, BoundaryCrossing, BuildOptions, CarLink, CleaningReport, DirAttrs,
-    ModeNetwork, PathLink, RoadNetwork, RoadNode, SpeedSource, VolumeDelayCurves,
-    boundary_crossings, build_network,
+    ModeNetwork, PathLink, RoadNetwork, RoadNode, SpeedSource, VolumeDelayCurves, build_network,
 };
 pub use defaults::{AreaType, FacilityClass, Terrain};
 pub use geom::{LonLat, Polygon};
+pub use outside::{OutsideRoads, OutsideStretch};
 pub use skims::{
     CarSkims, DistanceSkim, LinkTimes, LinkVolume, PeriodAssignment, PeriodAssignmentInput,
     SkimError, VehicleClass, congested_link_times,

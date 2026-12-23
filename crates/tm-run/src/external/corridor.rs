@@ -283,6 +283,9 @@ struct Topology<'a> {
 impl<'a> Topology<'a> {
     fn from_network(net: &'a RoadNetwork, hpms: &HpmsRegion, matches: &[SectionMatch]) -> Self {
         let mut graph = Self::default();
+        // A road that leaves the counties and comes back stays in the study
+        // area the whole way.
+        let outside: BTreeSet<i64> = net.outside_roads.links.iter().copied().collect();
         for edge in &net.car.links {
             graph.add(
                 edge.id,
@@ -290,7 +293,8 @@ impl<'a> Topology<'a> {
                     from: edge.a_node,
                     to: edge.b_node,
                     one_way: !edge.two_way(),
-                    inside: edge.inside_region && !edge.crosses_boundary,
+                    inside: outside.contains(&edge.id)
+                        || (edge.inside_region && !edge.crosses_boundary),
                     highway: &edge.highway,
                     route: edge.route_ref.as_deref().unwrap_or(""),
                 },

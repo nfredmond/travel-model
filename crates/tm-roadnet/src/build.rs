@@ -23,12 +23,14 @@
 //!    counties that connect two parts of the region (inside the 5 km buffer
 //!    `tm-data` extracts by default) stay, so a path may leave the county and
 //!    return, as drivers do. Links outside are flagged `inside_region =
-//!    false` so summaries can leave them out.
+//!    false` so summaries can leave them out. Before pruning, the build finds
+//!    which roads leave and come back and which lead away
+//!    ([`crate::outside`]).
 //!
 //! The result does not depend on thread count or map iteration order: every
 //! loop runs over sorted vectors in a fixed order.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use tm_data::geo::RegionShape;
@@ -38,6 +40,7 @@ use crate::defaults::{
     self, AreaType, CapacityBasis, FacilityClass, LaneDefault, METERS_PER_MILE, Terrain,
 };
 use crate::geom::{LonLat, Polygon, midpoint, polyline_m};
+use crate::outside::{Edge, OutsideRoads, Road, find_edge, takes_station};
 use crate::sources::{Notice, Source, SourceId, source};
 use crate::speeds::{self, SpeedSample, TypicalSpeed, signal_clusters};
 use crate::tags::{self, Excluded, Mode, Passable, SignalDir, tag};
@@ -74,7 +77,9 @@ pub struct BuildOptions {
     /// Keep every car link that crosses the counties' outline when pruning
     /// spurs (default false). A road that leaves the region then keeps the
     /// link across the county line, so the run can place an external
-    /// station at its outer end ([`RoadNetwork::boundary_crossings`]).
+    /// station at its outer end ([`RoadNetwork::boundary_crossings`]). Also
+    /// finds the roads that leave and come back
+    /// ([`RoadNetwork::outside_roads`]).
     #[serde(default)]
     pub keep_boundary_crossings: bool,
     /// Which volume-delay curves car links get (default
@@ -298,23 +303,26 @@ pub struct CarLink {
     pub alternating: bool,
     /// True when the link, or a segment merged into it, runs from inside
     /// the counties to outside them (by the positions of the OpenStreetMap
-    /// nodes at its segment ends).
+    /// nodes at its segment ends), or a road leaves the region by it from an
+    /// outside stretch ([`RoadNetwork::outside_roads`]).
     #[serde(default)]
     pub crosses_boundary: bool,
 }
 
-/// A car link that crosses the counties' outline, with one end inside and
-/// the other outside: where a road leaves the region. Built only when the
-/// network is built with a region outline.
+/// A car link by which a road leaves the region: across the counties'
+/// outline, or from a road that crosses it and comes back
+/// ([`RoadNetwork::outside_roads`]). Roads that only leave and return are not
+/// listed. Built only when the network is built with a region outline.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BoundaryCrossing {
     pub link_id: i64,
-    /// The link's node inside the counties.
+    /// The link's node inside the study area.
     pub inner_node: i64,
-    /// The link's node outside the counties.
+    /// The link's node outside the study area.
     pub outer_node: i64,
     /// Where the link's line crosses the outline: the midpoint of the first
-    /// pair of geometry points on opposite sides.
+    /// pair of geometry points on opposite sides. For a road that leaves
+    /// from an outside stretch, the node where it leaves.
     pub point: LonLat,
     /// For a one-way link, true when it carries traffic out of the region
     /// and false when it carries traffic in; `None` for a two-way link.
@@ -520,11 +528,14 @@ pub struct RoadNetwork {
     /// and area group: what links with no posted speed were given.
     #[serde(default)]
     pub typical_speeds: Vec<TypicalSpeed>,
-    /// Car links with one end inside the counties and one outside, in link
+    /// Car links by which roads leave the region ([`crate::outside`]), in link
     /// order. Listed only when the network was built with
     /// [`BuildOptions::keep_boundary_crossings`] and a region outline.
     #[serde(default)]
     pub boundary_crossings: Vec<BoundaryCrossing>,
+    /// Roads that leave the counties and come back ([`crate::outside`]).
+    #[serde(default, skip_serializing_if = "OutsideRoads::is_empty")]
+    pub outside_roads: OutsideRoads,
 }
 
 impl RoadNetwork {
@@ -611,7 +622,7 @@ enum SpeedBasis {
 /// A node in a mode's graph before numbering: the OpenStreetMap node's index
 /// in `osm.nodes`, and 0, or a unique number when the node blocks the mode
 /// and each segment end gets its own copy.
-type NodeKey = (u32, u32);
+pub(crate) type NodeKey = (u32, u32);
 
 struct Segment {
     way: usize,
@@ -659,6 +670,8 @@ struct CarDraft {
     terrain: Terrain,
     inside: bool,
     crosses: bool,
+    /// For a link by which a road leaves the study area, its end inside.
+    gateway: Option<NodeKey>,
     alternating: bool,
     ab: DirAttrs,
     ba: Option<DirAttrs>,
@@ -713,6 +726,8 @@ impl DraftLink for CarDraft {
             && self.terrain == o.terrain
             && self.inside == o.inside
             && self.crosses == o.crosses
+            && self.gateway.is_none()
+            && o.gateway.is_none()
             && self.alternating == o.alternating
             && self.ab.same_kind(&o.ab)
             && match (&self.ba, &o.ba) {
@@ -1406,12 +1421,16 @@ fn components<L: DraftLink>(
 /// it through the virtual node and only the core is kept. Parts that reach
 /// the edge of the buffer never displace the core, however many nodes they
 /// hold between them.
+///
+/// `before_prune` sees the kept links while the roads that lead away are
+/// still there; pruning removes them.
 fn clean<L: DraftLink>(
     links: Vec<L>,
     prune: bool,
     merge: bool,
     keep_crossings: bool,
     outside: &dyn Fn(NodeKey) -> bool,
+    before_prune: &mut dyn FnMut(&mut Vec<L>),
     drops: &mut DropTally,
 ) -> Cleaned<L> {
     // Drop self-loops first.
@@ -1457,6 +1476,7 @@ fn clean<L: DraftLink>(
         }
     }
     let mut links = in_big;
+    before_prune(&mut links);
     if prune {
         links = prune_spurs(links, drops, keep_crossings);
         if merge {
@@ -1475,8 +1495,8 @@ fn clean<L: DraftLink>(
 /// Removes dead ends outside the counties, repeatedly: an outside link with
 /// an end that no other link touches (a two-way spur, or a one-way link
 /// that only leaves or only enters). With `keep_crossings`, a link that
-/// crosses the counties' outline is never removed, so a road that leaves the
-/// region keeps the link across the county line.
+/// crosses the study area's edge is never removed, so a road that leaves the
+/// region keeps the link across it.
 fn prune_spurs<L: DraftLink>(links: Vec<L>, drops: &mut DropTally, keep_crossings: bool) -> Vec<L> {
     let mut by_node: BTreeMap<NodeKey, Vec<usize>> = BTreeMap::new();
     for (i, l) in links.iter().enumerate() {
@@ -1783,6 +1803,7 @@ pub fn build_network(
             // Only with the option, so a network built without it is the
             // same link for link as before the option existed.
             crosses: s.crosses && opts.keep_boundary_crossings,
+            gateway: None,
             alternating,
             ab,
             ba,
@@ -1797,12 +1818,49 @@ pub fn build_network(
         car_drafts
     };
     let outside = |k: NodeKey| !osm.nodes[k.0 as usize].in_region;
+    // Where roads leave the study area ([`crate::outside`]). Pruning keeps
+    // those links.
+    let mut edge = Edge::default();
+    let mut find_outside_roads = |links: &mut Vec<CarDraft>| {
+        let Some(r) = region.filter(|_| opts.keep_boundary_crossings) else {
+            return;
+        };
+        let contains = |p: LonLat| r.in_polygon(p);
+        let in_counties = |k: NodeKey| contains(lonlat(osm, k.0));
+        let rings: BTreeSet<i64> = osm
+            .ways
+            .iter()
+            .filter(|w| matches!(tag(&w.tags, "junction"), Some("roundabout" | "circular")))
+            .map(|w| w.id)
+            .collect();
+        let roads: Vec<Road<'_>> = links
+            .iter()
+            .map(|l| Road {
+                a: l.a,
+                b: l.b,
+                two_way: l.ba.is_some(),
+                class: l.class,
+                highway: &l.highway,
+                name: l.name.as_deref(),
+                route_ref: l.route_ref.as_deref(),
+                ring: l.ways.iter().all(|w| rings.contains(w)),
+                len_m: l.len_m,
+                pts: &l.pts,
+            })
+            .collect();
+        edge = find_edge(&roads, &in_counties, &contains);
+        for (&i, &inner) in &edge.gateways {
+            links[i].crosses = true;
+            links[i].gateway = Some(inner);
+        }
+    };
     let cleaned = clean(
         car_drafts,
         prune,
         opts.merge_chains,
         opts.keep_boundary_crossings,
         &outside,
+        &mut find_outside_roads,
         &mut car_drops,
     );
     let (car_nodes, ids) = number_nodes(osm, &cleaned.links, &cleaned.core);
@@ -1895,9 +1953,37 @@ pub fn build_network(
         options: opts.clone(),
         typical_speeds: typical,
         boundary_crossings: Vec::new(),
+        outside_roads: OutsideRoads::default(),
     };
     if let Some(r) = region {
-        net.boundary_crossings = boundary_crossings(&net.car, r);
+        let gateways: Vec<Option<i64>> = cleaned
+            .links
+            .iter()
+            .map(|l| l.gateway.map(|k| ids[&k]))
+            .collect();
+        net.boundary_crossings = boundary_crossings(&net.car, r, &gateways);
+        let outside: BTreeSet<i64> = edge
+            .nodes
+            .iter()
+            .filter_map(|k| ids.get(k).copied())
+            .collect();
+        let of_area = |n: i64| outside.contains(&n) || r.in_polygon(node_point(&net.car, n));
+        net.outside_roads = OutsideRoads {
+            links: net
+                .car
+                .links
+                .iter()
+                .zip(&gateways)
+                .filter(|(l, g)| {
+                    g.is_none()
+                        && (outside.contains(&l.a_node) || outside.contains(&l.b_node))
+                        && of_area(l.a_node)
+                        && of_area(l.b_node)
+                })
+                .map(|(l, _)| l.id)
+                .collect(),
+            stretches: edge.stretches,
+        };
     }
     net.notices = crate::report::build_notices(&net, region.is_some());
     if opts.volume_delay != VolumeDelayCurves::Bpr {
@@ -1927,49 +2013,60 @@ fn mtc_curves_notice(links: &[CarLink]) -> Notice {
     )
 }
 
-/// The car links with one end inside the counties and the other outside
-/// ([`BoundaryCrossing`]), in link order. A link merged from segments that
-/// leave and come back has both ends on one side and is not listed.
-pub fn boundary_crossings(
+fn node_point(car: &ModeNetwork<CarLink>, id: i64) -> LonLat {
+    let n = car.node(id);
+    LonLat {
+        lon: n.lon,
+        lat: n.lat,
+    }
+}
+
+/// The car links by which roads leave the study area ([`BoundaryCrossing`]),
+/// in link order. `gateways` gives the inner end of each link of a class that
+/// external stations take ([`crate::outside`]). Ramps and local streets are
+/// listed where they cross the counties' outline. A link merged from segments
+/// that leave and come back has both ends on one side and is not listed.
+fn boundary_crossings(
     car: &ModeNetwork<CarLink>,
     region: &RegionShape,
+    gateways: &[Option<i64>],
 ) -> Vec<BoundaryCrossing> {
-    let pt = |id: i64| {
-        let n = car.node(id);
-        LonLat {
-            lon: n.lon,
-            lat: n.lat,
-        }
-    };
     let mut out = Vec::new();
-    for l in &car.links {
+    for (l, gateway) in car.links.iter().zip(gateways) {
         if !l.crosses_boundary || l.geometry.len() < 2 {
             continue;
         }
-        let a_in = region.in_polygon(pt(l.a_node));
-        let b_in = region.in_polygon(pt(l.b_node));
-        if a_in == b_in {
-            continue;
-        }
-        let side: Vec<bool> = l.geometry.iter().map(|p| region.in_polygon(*p)).collect();
-        let k = (1..side.len())
-            .find(|&k| side[k] != side[k - 1])
-            .unwrap_or(1);
-        let (p, q) = (l.geometry[k - 1], l.geometry[k]);
-        let (inner, outer) = if a_in {
+        let a_in = region.in_polygon(node_point(car, l.a_node));
+        let across = a_in != region.in_polygon(node_point(car, l.b_node));
+        let from_a = match gateway {
+            Some(n) => *n == l.a_node,
+            None if across && !takes_station(l.class) => a_in,
+            None => continue,
+        };
+        let (inner, outer) = if from_a {
             (l.a_node, l.b_node)
         } else {
             (l.b_node, l.a_node)
+        };
+        let point = if across && a_in == from_a {
+            let side: Vec<bool> = l.geometry.iter().map(|p| region.in_polygon(*p)).collect();
+            let k = (1..side.len())
+                .find(|&k| side[k] != side[k - 1])
+                .unwrap_or(1);
+            let (p, q) = (l.geometry[k - 1], l.geometry[k]);
+            LonLat {
+                lon: 0.5 * (p.lon + q.lon),
+                lat: 0.5 * (p.lat + q.lat),
+            }
+        } else {
+            node_point(car, inner)
         };
         out.push(BoundaryCrossing {
             link_id: l.id,
             inner_node: inner,
             outer_node: outer,
-            point: LonLat {
-                lon: 0.5 * (p.lon + q.lon),
-                lat: 0.5 * (p.lat + q.lat),
-            },
-            outward: (!l.two_way()).then_some(a_in),
+            point,
+            outward: (!l.two_way()).then_some(from_a),
         });
     }
     out
@@ -2053,6 +2150,7 @@ fn build_path_mode(
         opts.merge_chains,
         false,
         &outside,
+        &mut |_| {},
         &mut drops,
     );
     let (nodes, ids) = number_nodes(osm, &cleaned.links, &cleaned.core);

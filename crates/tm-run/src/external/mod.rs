@@ -112,10 +112,10 @@ pub struct ExternalSetup {
     /// Stations dropped because no zone could reach them or be reached from
     /// them, by label.
     pub stations_dropped: Vec<String>,
-    /// Crossings dropped because the road leaves the region and comes back
-    /// (see [`stations::dips`]), by label.
+    /// Roads that leave the counties and come back, which are not stations
+    /// there (see `tm_roadnet::outside`), by label.
     #[serde(default)]
-    pub dips_dropped: Vec<String>,
+    pub returning_roads: Vec<String>,
     /// Boundary crossings found, and those left out by class.
     pub crossings: usize,
     pub crossings_skipped: BTreeMap<String, usize>,
