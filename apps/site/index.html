@@ -45,12 +45,19 @@
 <label><input type="radio" name="period" value="volume_AM"><span>Morning</span></label>
 <label><input type="radio" name="period" value="volume_PM"><span>Afternoon</span></label>
 </fieldset></div>
+<p class="map-error"><a href="#known-error">Some I-89 traffic is missing</a></p>
 <div class="key" aria-live="polite"><p id="units">Vehicles per weekday · Uncalibrated</p>
 <div class="ramp"><span></span><span></span><span></span><span></span></div><div class="ticks"><span>&gt;0</span><span>1,500</span><span>5,000</span><span>10,000+</span></div></div>
 </div>
 <a class="osm" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>
 </figcaption>
 </figure>
+</div></section>
+<section class="known" aria-labelledby="known-error"><div class="wrap">
+<h2 id="known-error">Known error in version 0.1.0</h2>
+<p>Where a road crosses the study boundary more than once, the model can leave out a real gateway or add a false one. Traffic near the boundary can then be wrong.</p>
+<p>The Washington County example above has this error. It has no gateway on I-89 at the county’s southern edge, so outside traffic there is missing. We are working on a correction.</p>
+<a class="textlink" href="https://github.com/nfredmond/travel-model/blob/development/evidence-review/docs/local-evaluation.md#boundary-demand">Check the gateways in your own run <svg><use href="#arrow"/></svg></a>
 </div></section>
 <section id="how" class="wrap block">
 <h2>How it works</h2>
@@ -66,11 +73,11 @@
 </section>
 <section id="evidence"><div class="wrap block split">
 <div><h2>What the tests tell us</h2><p>Travel Model combines methods from ActivitySim and AequilibraE in Rust. The Windows preview passed 29,525 comparisons against reference calculations on the same inputs.</p><a class="textlink" href="https://github.com/nfredmond/travel-model/blob/main/docs/handoff.md">Review the tests and limitations <svg><use href="#arrow"/></svg></a></div>
-<div><h3>Regional estimates are uncalibrated</h3><p>The model borrows travel behavior from the San Francisco Bay Area. Check local counts, transit coverage and the fit of the road network before using an estimate in a decision.</p><p>The map above shows part of a Washington County, Vermont run. Across 253 matched road sections, modeled weekday vehicle miles were 6.6% below the estimate from 2025 annual average daily traffic counts, which include weekends.</p></div>
+<div><h3>Regional estimates are uncalibrated</h3><p>The model borrows travel behavior from the San Francisco Bay Area. Check local counts, transit coverage and the fit of the road network before using an estimate in a decision.</p><p>The map above shows part of a Washington County, Vermont run. Across 253 matched road sections, modeled weekday vehicle miles were 6.6% below the estimate from 2025 annual average daily traffic counts, which include weekends. The <a href="#known-error">missing I-89 gateway</a> affects this comparison.</p></div>
 </div></section>
 <section id="download" class="wrap block split">
 <div><h2>Get Travel Model</h2><p>Free for Windows 11, 64-bit. You’ll need internet access for the first run. No account, API key or Python installation is required.</p>
-<p class="fine">Version 0.1.0 is an unsigned prerelease. Windows may warn about or block the installation. Follow your agency’s software policy.</p></div>
+<p class="fine">Version 0.1.0 is an unsigned prerelease. Windows may warn about or block the installation. Follow your agency’s software policy.</p><p class="fine">Read about the <a href="#known-error">known gateway error</a> before you run a study.</p></div>
 <div class="downloads">
 <a href="https://github.com/nfredmond/travel-model/releases/download/v0.1.0/travel-model_0.1.0_x64-setup.exe"><strong>Windows setup</strong>Install for your account · EXE, 10.1 MB<svg><use href="#down"/></svg></a>
 <a href="https://github.com/nfredmond/travel-model/releases/download/v0.1.0/travel-model_0.1.0_x64_portable.zip"><strong>Portable copy</strong>Extract the entire folder · ZIP, 11.9 MB<svg><use href="#down"/></svg></a>

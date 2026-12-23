@@ -104,6 +104,13 @@ input:checked+span{background:var(--ink);color:white}
 
 .osm{position:absolute;right:0;bottom:0;background:#ffffffdf;padding:2px 6px;font-size:11px}
 
+.known{background:#fff4ea;border-bottom:1px solid #ecc9ad;border-top:4px solid #b85a17;padding:30px 0}
+.known h2{font-size:clamp(22px,1.8vw,28px);letter-spacing:-.03em}
+.known p{font-size:17px;margin-top:10px;max-width:78ch;color:var(--ink)}
+.known .textlink{margin-top:14px}
+.map-error{margin-top:6px;font-size:13px}
+.map-error a,.block p a{text-decoration:underline;text-underline-offset:.2em;color:#8f3f08;font-weight:600}
+
 .block{padding:clamp(58px,5vw,82px) 0}
 
 h2{font-size:clamp(36px,3.1vw,48px)}
