@@ -1241,7 +1241,7 @@ fn beside(c: &Comparison) -> Vec<String> {
     out
 }
 
-fn digest_line(c: &Comparison) -> Option<DigestLine> {
+fn digest_line(c: &Comparison, unconfirmed: bool) -> Option<DigestLine> {
     let mut h = headline(&c.key)?;
     if c.key == "traffic_volumes" && c.table("by_input_use").is_some() {
         h.table = "by_input_use";
@@ -1268,7 +1268,12 @@ fn digest_line(c: &Comparison) -> Option<DigestLine> {
     let observed_source = format!("{} ({vintage})", h.source);
     let line = format!(
         "{}{}: {}. Model {}, {observed_source} {}, difference {}.",
-        if c.target.is_some() {
+        if unconfirmed {
+            concat!(
+                "Original target unconfirmed. The observations may overlap. ",
+                "Do not treat this as independent validation. "
+            )
+        } else if c.target.is_some() {
             TARGET_PREFIX
         } else {
             ""
@@ -1304,7 +1309,17 @@ pub fn digest(rc: &RealityCheck) -> Digest {
         about: DIGEST_ABOUT.to_string(),
         file: CHECK_FILE.to_string(),
         model_label: rc.model_label.clone(),
-        comparisons: rc.comparisons.iter().filter_map(digest_line).collect(),
+        comparisons: rc
+            .comparisons
+            .iter()
+            .filter_map(|c| {
+                let unconfirmed = rc
+                    .adjustment
+                    .as_ref()
+                    .is_some_and(|a| a.unconfirmed_targets.contains(&c.key));
+                digest_line(c, unconfirmed)
+            })
+            .collect(),
         not_run: rc.not_run.clone(),
     }
 }
@@ -1526,7 +1541,7 @@ pub fn check_step(ctx: &mut RunContext<'_>, st: &RegionState) -> Result<Digest> 
 /// to local data with its targets marked.
 fn status_sentence(adjusted: bool) -> &'static str {
     if adjusted {
-        "The run adjusted the model's constants to some of these comparisons; those are marked as targets, and a close match there is expected and proves nothing. Nothing in the file marks a result as acceptable or not."
+        "This run used local observations to adjust constants. Only comparisons with the original source year and observed target values are marked as targets. Other observations can share inputs. A close match alone does not establish accuracy."
     } else {
         "The model is uncalibrated, and nothing in the file marks a result as acceptable or not."
     }

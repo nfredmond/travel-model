@@ -136,7 +136,9 @@ impl Table {
 
     pub fn cell(&self, row: &str, column: &str) -> Option<&Cell> {
         let c = self.columns.iter().position(|x| x.key == column)?;
-        self.row(row).map(|r| &r.cells[c])
+        // A deserialized earlier report can have a truncated row even
+        // though Table::push enforces the column count for new tables.
+        self.row(row)?.cells.get(c)
     }
 
     /// The number in a cell, if there is one.
@@ -254,6 +256,8 @@ mod tests {
         assert_eq!(t.value("r2", "a"), None);
         assert_eq!(t.cell("r2", "a"), Some(&Cell::Missing("no data".into())));
         assert_eq!(t.value("r3", "a"), None);
+        t.rows[0].cells.pop();
+        assert!(t.cell("r1", "b").is_none());
         assert_eq!(thousands(1234567.4), "1,234,567");
         assert_eq!(thousands(-999.0), "-999");
         assert_eq!(thousands(1000.0), "1,000");

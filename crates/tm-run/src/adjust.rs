@@ -1068,8 +1068,118 @@ pub fn read_record(root: &Path) -> Result<Option<AdjustRecord>> {
     read_json(&p).map(Some)
 }
 
-/// Relabels a reality check for a run that adjusted its constants: the
-/// label everywhere, the targets marked. Returns whether it did.
+/// Compare just the observed values the adjustment used. The modeled
+/// values can change after feedback. Mode shares use the original five
+/// groups and their original normalization, including the reference group.
+fn same_observations(first: &Measures, c: &Comparison) -> bool {
+    let same_shares = |saved: &[Share], current: Vec<Share>| {
+        saved.len() == current.len()
+            && saved.iter().zip(current).all(|(a, b)| {
+                a.key == b.key && a.target == b.target && (0.0..=100.0).contains(&b.target)
+            })
+    };
+    match c.key.as_str() {
+        "vehicles_available" => auto_shares(c).is_ok_and(|v| same_shares(&first.auto, v)),
+        "commute_mode" => mode_shares(c).is_ok_and(|v| same_shares(&first.mode, v)),
+        "commute_distance" => distance_means(c).is_ok_and(|d| {
+            d.target > 0. && first.distance.is_some_and(|old| d.target == old.target)
+        }),
+        _ => false,
+    }
+}
+
+/// The adjustment record stores a table name and year, in target order.
+/// Do not substitute a new release just because its numbers coincide.
+pub(crate) fn dated_target(c: &Comparison) -> Option<String> {
+    let expected = match c.key.as_str() {
+        "vehicles_available" => "B25044",
+        "commute_mode" => "B08301",
+        "commute_distance" => "LODES",
+        _ => return None,
+    };
+    let source = c.sources.first()?;
+    // The saved key describes the measure, not the source. Check the
+    // actual table identifier, without relying on the surrounding title.
+    let names_source = |name: &str| {
+        name.split(|ch: char| !ch.is_ascii_alphanumeric())
+            .any(|word| word == expected)
+    };
+    if source.vintage.trim().is_empty()
+        || !names_source(&source.dataset)
+        || c.sources
+            .iter()
+            .skip(1)
+            .any(|s| names_source(&s.dataset) && s.vintage != source.vintage)
+    {
+        return None;
+    }
+    Some(target_text(&c.key, c).1)
+}
+
+/// Source identity for one target in the saved summary, including 0.1.0.
+pub(crate) fn saved_source<'a>(adjustment: &'a serde_json::Value, key: &str) -> Option<&'a str> {
+    let targets = adjustment["targets"].as_array()?;
+    let mut indices = targets
+        .iter()
+        .enumerate()
+        .filter(|(_, target)| target["comparison"] == key);
+    let (i, _) = indices.next()?;
+    if indices.next().is_some() {
+        return None;
+    }
+    adjustment["sources"].get(i)?.as_str()
+}
+
+/// Older releases could replace a saved comparison and carry the old
+/// target badge forward. Review those badges in memory. Read only the
+/// labeled tables, leaving unrelated legacy fields and traffic data alone.
+pub fn review_saved_targets(check: &mut serde_json::Value, adjustment: &serde_json::Value) {
+    use serde_json::{Value, json};
+    use tm_check::check::{TARGET_CAVEAT, UNCONFIRMED_CAVEAT};
+
+    let Some(comparisons) = check.get_mut("comparisons").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let first = &adjustment["passes"][0];
+    let observed: Option<Measures> = serde_json::from_value(first["measures"].clone()).ok();
+    let mut changed = Vec::new();
+    for row in comparisons.iter_mut().filter(|c| c["target"].is_string()) {
+        if first["pass"] == 1
+            && let Some(m) = &observed
+            && let Ok(c) = serde_json::from_value::<Comparison>(row.clone())
+            && let Some(source) = dated_target(&c)
+            && saved_source(adjustment, &c.key) == Some(source.as_str())
+            && same_observations(m, &c)
+        {
+            continue;
+        }
+        changed.push(row["key"].clone());
+        row["target"] = Value::Null;
+        if let Some(notes) = row["notes"].as_array_mut() {
+            notes.retain(|n| n != TARGET_CAVEAT && n != UNCONFIRMED_CAVEAT);
+            notes.insert(0, json!(UNCONFIRMED_CAVEAT));
+        }
+    }
+    if changed.is_empty() {
+        return;
+    }
+    let note = &mut check["adjustment"];
+    if !note.is_object() {
+        *note = json!({"summary":[],"targets":[],"checks":[]});
+    }
+    for list in ["targets", "checks"] {
+        if let Some(keys) = note[list].as_array_mut() {
+            keys.retain(|k| !changed.contains(k));
+        }
+    }
+    if let Some(prior) = note["unconfirmed_targets"].as_array() {
+        changed.extend(prior.iter().cloned());
+    }
+    note["unconfirmed_targets"] = Value::Array(changed);
+}
+
+/// Preserve the run's historical adjustment description. Mark a current
+/// comparison as a target only if its dated source and values match.
 pub fn relabel_check(rc: &mut RealityCheck, root: &Path) -> Result<bool> {
     let Some(rec) = read_record(root)? else {
         return Ok(false);
@@ -1077,10 +1187,26 @@ pub fn relabel_check(rc: &mut RealityCheck, root: &Path) -> Result<bool> {
     if !rec.finished || rec.targets.is_empty() {
         return Ok(false);
     }
-    tm_check::mark_targets(
+    // The first pass records each target and its source together, in order.
+    // A key alone cannot identify the ACS release or a revision within it.
+    let mut unconfirmed = Vec::new();
+    for (i, (key, _)) in rec.targets.iter().enumerate() {
+        let confirmed = rc.comparison(key).is_some_and(|c| {
+            dated_target(c).is_some_and(|source| rec.sources.get(i) == Some(&source))
+                && rec
+                    .passes
+                    .first()
+                    .is_some_and(|p| p.pass == 1 && same_observations(&p.measures, c))
+        });
+        if !confirmed {
+            unconfirmed.push(key.clone());
+        }
+    }
+    tm_check::check::mark_reviewed_targets(
         rc,
         &check_label(&rec.status),
         &rec.targets,
+        &unconfirmed,
         check_summary(&rec),
     );
     Ok(true)

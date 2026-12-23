@@ -476,6 +476,125 @@ fn region_table(rows: &[(&str, f64, f64)], cols: (&str, &str)) -> Table {
 }
 
 #[test]
+fn repeat_comparison_requires_the_original_vintage_and_observed_shares() {
+    let key = "vehicles_available";
+    let mut original = Comparison::new(key, "Vehicles available");
+    original.sources.push(tm_check::report::SourceNote {
+        dataset: "ACS B25044".into(),
+        publisher: "Census Bureau".into(),
+        vintage: "2020 to 2024".into(),
+        detail: String::new(),
+    });
+    original.tables.push(region_table(
+        &[
+            ("0", 5., 7.),
+            ("1", 33., 36.),
+            ("2", 43., 41.),
+            ("3", 14., 12.),
+            ("4+", 5., 4.),
+        ],
+        ("model_share", "acs_share"),
+    ));
+    let (what, source) = target_text(key, &original);
+    let rec = AdjustRecord {
+        status: label(std::slice::from_ref(&source)),
+        sources: vec![source],
+        targets: vec![(key.into(), what)],
+        passes: vec![PassRecord {
+            pass: 1,
+            shifts: Shifts::default(),
+            measures: Measures {
+                auto: auto_shares(&original).unwrap(),
+                ..Measures::default()
+            },
+            outside: vec![],
+        }],
+        finished: true,
+        ..AdjustRecord::default()
+    };
+    let root = std::env::temp_dir().join(format!("tm-refresh-adjustment-{}", std::process::id()));
+    let inputs = root.join("inputs").join(DIR);
+    std::fs::create_dir_all(&inputs).unwrap();
+    let path = inputs.join(RECORD_FILE);
+    let saved = serde_json::to_vec(&rec).unwrap();
+    std::fs::write(&path, &saved).unwrap();
+    // A modeled value can change with congestion. Only the observed side is a target.
+    original.tables[0].rows[0].cells[0] = Cell::Number(6.);
+    original.tables[0].rows[1].cells[0] = Cell::Number(32.);
+    let mut rc = RealityCheck {
+        model_label: tm_check::UNCALIBRATED_LABEL.into(),
+        comparisons: vec![original, Comparison::new("traffic_volumes", "Traffic")],
+        not_run: vec![],
+        unobserved: vec![],
+        traffic_detail: None,
+        adjustment: None,
+    };
+    assert!(relabel_check(&mut rc, &root).unwrap());
+    assert_eq!(rc.adjustment.as_ref().unwrap().targets, [key]);
+    assert!(rc.comparisons[0].target.is_some());
+    assert!(
+        crate::check::digest(&rc).comparisons[0]
+            .line
+            .starts_with(crate::check::TARGET_PREFIX)
+    );
+    for change in [
+        "vintage",
+        "shares",
+        "both",
+        "different table",
+        "missing year",
+        "missing value",
+    ] {
+        let mut updated = rc.clone();
+        let c = &mut updated.comparisons[0];
+        if change == "different table" {
+            c.sources[0].dataset = "ACS B25044X".into();
+        }
+        if matches!(change, "vintage" | "both") {
+            c.sources[0].vintage = "2021 to 2025".into();
+        }
+        if matches!(change, "shares" | "both") {
+            c.tables[0].rows[0].cells[1] = Cell::Number(7.01);
+            c.tables[0].rows[1].cells[1] = Cell::Number(35.99);
+        }
+        if change == "missing year" {
+            c.sources.clear();
+        }
+        if change == "missing value" {
+            c.tables[0].rows.pop();
+        }
+        assert!(relabel_check(&mut updated, &root).unwrap());
+        let c = &updated.comparisons[0];
+        assert!(
+            c.target.is_none(),
+            "{change} was labeled as the original target"
+        );
+        assert!(!c.notes.iter().any(|s| s == tm_check::check::TARGET_CAVEAT));
+        assert!(c.notes.iter().any(|s| s.contains("may overlap")));
+        assert_eq!(updated.model_label, check_label(&rec.status));
+        let note = updated.adjustment.as_ref().unwrap();
+        assert!(note.targets.is_empty());
+        assert!(!note.checks.iter().any(|k| k == key));
+        assert!(note.checks.iter().any(|k| k == "traffic_volumes"));
+        assert!(note.summary.iter().any(|s| s.contains("may overlap")));
+        assert_eq!(
+            serde_json::to_value(note).unwrap()["unconfirmed_targets"],
+            serde_json::json!([key])
+        );
+        let digest = crate::check::digest(&updated);
+        assert!(digest.comparisons[0].target.is_none());
+        let text = crate::check::digest_text(&digest).join("\n");
+        assert!(!text.contains(crate::check::TARGET_PREFIX));
+        assert!(text.contains("may overlap"));
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(inputs).unwrap();
+    std::fs::remove_dir(root.join("inputs")).unwrap();
+    std::fs::remove_dir(root).unwrap();
+}
+
+#[test]
 fn targets_are_read_as_the_reality_check_reports_them() {
     let mut v = Comparison::new("vehicles_available", "v");
     v.tables.push(region_table(

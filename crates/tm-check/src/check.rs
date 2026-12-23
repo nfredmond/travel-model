@@ -187,15 +187,20 @@ pub struct AdjustmentNote {
     pub summary: Vec<String>,
     /// Keys of the comparisons used as targets, in [`COMPARISONS`] order.
     pub targets: Vec<String>,
-    /// Keys of the comparisons that were not targets: the ones that can say
-    /// something about the adjusted model.
+    /// Comparisons outside the adjustment. Their inputs can still overlap.
     pub checks: Vec<String>,
+    /// A historical target whose source, year or observed values are
+    /// different or cannot be confirmed in this comparison.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unconfirmed_targets: Vec<String>,
 }
 
 /// Said beside every comparison used as a target.
 pub const TARGET_CAVEAT: &str = "The run adjusted the model's constants toward this comparison's observed values, so a \
      close match is expected and is not evidence that the model is right. Read the comparisons that were not \
      targets for that.";
+
+pub const UNCONFIRMED_CAVEAT: &str = "The source, year or observed values differ from the original adjustment target or could not be confirmed. The observations may overlap. Do not treat this as independent validation.";
 
 /// Relabels a check for a run whose constants were adjusted to local data:
 /// every label becomes `label`, each comparison named in `targets` (key and
@@ -208,29 +213,50 @@ pub fn mark_targets(
     targets: &[(String, String)],
     summary: Vec<String>,
 ) {
+    mark_reviewed_targets(rc, label, targets, &[], summary);
+}
+
+/// Label original targets separately from later observations of the same
+/// measure. A missing comparison cannot confirm the original target either.
+pub fn mark_reviewed_targets(
+    rc: &mut RealityCheck,
+    label: &str,
+    targets: &[(String, String)],
+    unconfirmed: &[String],
+    mut summary: Vec<String>,
+) {
     rc.model_label = label.to_string();
+    let uncertain = |k: &str| unconfirmed.iter().any(|t| t == k);
     for c in &mut rc.comparisons {
         c.model_label = label.to_string();
-        if let Some((_, what)) = targets.iter().find(|(k, _)| *k == c.key) {
+        c.target = None;
+        c.notes
+            .retain(|n| n != TARGET_CAVEAT && n != UNCONFIRMED_CAVEAT);
+        if uncertain(&c.key) {
+            c.notes.insert(0, UNCONFIRMED_CAVEAT.into());
+        } else if let Some((_, what)) = targets.iter().find(|(k, _)| *k == c.key) {
             c.target = Some(what.clone());
-            if c.notes.first().map(String::as_str) != Some(TARGET_CAVEAT) {
-                c.notes.insert(0, TARGET_CAVEAT.to_string());
-            }
+            c.notes.insert(0, TARGET_CAVEAT.to_string());
         }
+    }
+    if !unconfirmed.is_empty() {
+        let names = unconfirmed.join(", ").replace('_', " ");
+        summary.push(format!("Review {names}. {UNCONFIRMED_CAVEAT}"));
     }
     let is_target = |k: &str| targets.iter().any(|(t, _)| t == k);
     rc.adjustment = Some(AdjustmentNote {
         summary,
         targets: COMPARISONS
             .iter()
-            .filter(|(k, _)| is_target(k))
+            .filter(|(k, _)| is_target(k) && !uncertain(k))
             .map(|(k, _)| (*k).to_string())
             .collect(),
         checks: COMPARISONS
             .iter()
-            .filter(|(k, _)| !is_target(k))
+            .filter(|(k, _)| !is_target(k) && !uncertain(k))
             .map(|(k, _)| (*k).to_string())
             .collect(),
+        unconfirmed_targets: unconfirmed.to_vec(),
     });
 }
 
