@@ -15,7 +15,8 @@ type Observation = {
   link_id: number; osm_way_id: number; a_node: number; b_node: number;
   direction: "AB" | "BA" | "total"; weekday_vehicles: number;
 };
-type Plan = { rows: Observation[]; csv_sha256: string; calibration: number; holdout: number };
+type Planned = Omit<Observation, "weekday_vehicles"> & { weekday_vehicles: number | null };
+type Plan = { rows: Planned[]; csv_sha256: string; calibration: number; holdout: number };
 type Row = Observation & {
   road_name: string | null; road_ref: string | null; road_class: string | null;
   assignable: boolean | null; boundary_station: number | null; boundary_source: string | null;
@@ -34,12 +35,12 @@ type Line = Coverage & {
   name: string; date: string; observed: number | null; modeled: number | null;
   difference: number | null; percent_difference: number | null;
 };
-type Report = {
-  submitted: number; matched: number; summaries: Summary[]; rows: Row[]; screenlines: Line[];
-  notes: string[]; csv_sha256: string; results_sha256: string; network_sha256: string;
+type RoleReview = {
+  summaries: Summary[]; rows: Row[]; screenlines: Line[];
+  notes: string[]; results_sha256: string; network_sha256: string;
 };
-type Answer = { report: Report; report_sha256: string };
-type Request = { dir: string; expected_results_sha256: string; csv: string; csv_sha256: string };
+type Answer = { review: RoleReview; reserved: number; report_sha256: string };
+type Request = { dir: string; expected_results_sha256: string; csv: string; csv_sha256: string; review_holdout?: true };
 type Actions = {
   inspect: InspectRoad;
   map: (layer: CountLayer, role: Role, opener: HTMLElement) => Promise<void>;
@@ -95,11 +96,12 @@ function planTable(plan: Plan): HTMLElement {
   return table("Review observation roles before seeing model volumes",
     ["Site", "Role", "Group", "Screenline", "Date", "OSM way", "Link", "A to B nodes", "Direction", "#Vehicles"], plan.rows,
     x => [label(x.site, x.source), cell(x.role), cell(x.group), cell(x.screenline || "None"), cell(x.date),
-      cell(String(x.osm_way_id)), cell(String(x.link_id)), cell(`${x.a_node} to ${x.b_node}`), cell(x.direction), numeric(x.weekday_vehicles)]);
+      cell(String(x.osm_way_id)), cell(String(x.link_id)), cell(`${x.a_node} to ${x.b_node}`), cell(x.direction),
+      x.role === "holdout" ? cell("Reserved") : numeric(x.weekday_vehicles)]);
 }
 
 function roleReview(answer: Answer, role: Role, actions: Actions, request: Request): HTMLElement {
-  const { report, report_sha256 } = answer;
+  const { review: report, report_sha256 } = answer;
   const title = role === "holdout" ? "Holdout" : "Calibration";
   const rows = report.rows.filter(x => x.role === role);
   const matched = rows.filter(x => x.modeled !== null);
@@ -192,9 +194,7 @@ function roleReview(answer: Answer, role: Role, actions: Actions, request: Reque
   return el("div", { class: "count-results" }, ...parts);
 }
 
-function review(answer: Answer, request: Request, actions: Actions): HTMLElement {
-  const { report, report_sha256 } = answer;
-  const title = el("h3", { text: "Weekday comparison", attrs: { tabindex: "-1" } });
+function fullReport(request: Request, report_sha256: string): HTMLElement {
   const status = el("p", { class: "hint", attrs: { role: "status" } });
   const save = button("Save full report as JSON");
   save.addEventListener("click", async () => {
@@ -211,6 +211,13 @@ function review(answer: Answer, request: Request, actions: Actions): HTMLElement
       save.disabled = false;
     }
   });
+  return el("div", {}, el("div", { class: "actions" }, save),
+    el("p", { class: "hint", text: "The report includes all observations, locations, exclusions and source labels, including any holdout results. Save it only in a suitable study folder. The original model files stay unchanged." }), status);
+}
+
+function review(answer: Answer, request: Request, actions: Actions): HTMLElement {
+  const { review: report, report_sha256 } = answer;
+  const title = el("h3", { text: "Weekday comparison", attrs: { tabindex: "-1" } });
   const box = el("section", { class: "count-review" }, title,
     el("p", { text: "Differences are modeled minus observed vehicles. Directional and two-way records are summarized separately. A blank denominator or a zero mean count makes the percentage unavailable." }),
     el("details", {}, el("summary", { text: "Methods, limitations and study identity" }),
@@ -218,22 +225,41 @@ function review(answer: Answer, request: Request, actions: Actions): HTMLElement
       el("ul", {}, ...report.notes.map(text => el("li", { text }))),
       el("p", { class: "url", text: `Results SHA-256 · ${report.results_sha256}` }),
       el("p", { class: "url", text: `Network SHA-256 · ${report.network_sha256}` }),
-      el("p", { class: "url", text: `Report SHA-256 · ${report_sha256}` }),
+      el("p", { class: "url", text: `Full report SHA-256 · ${report_sha256}` }),
     ));
   if (report.rows.some(x => x.role === "calibration")) {
     box.append(el("h4", { text: "Calibration observations" }), roleReview(answer, "calibration", actions, request));
   }
-  if (report.rows.some(x => x.role === "holdout")) {
+  if (answer.reserved > 0) {
+    const content = el("div");
+    const progress = el("p", { class: "hint", attrs: { role: "status" } });
     const reveal = el("details", { class: "holdout" },
       el("summary", { text: "Review holdout observations" }),
-      el("p", { text: "The file declares these roles. The software cannot establish that the sites were independently withheld. If you change the model after inspecting these differences, reserve new observations for validation." }));
-    reveal.addEventListener("toggle", () => {
-      if (reveal.open && !reveal.querySelector(".count-results")) reveal.append(roleReview(answer, "holdout", actions, request));
+      el("p", { text: "The file declares these roles. The software cannot establish that the sites were independently withheld. If you change the model after inspecting these differences, reserve new observations for validation." }),
+      progress, content);
+    let serial = 0;
+    reveal.addEventListener("toggle", async () => {
+      const id = ++serial;
+      content.replaceChildren();
+      if (!reveal.open) return;
+      progress.className = "hint";
+      progress.textContent = "Checking the study and the full report again…";
+      const reserved = { ...request, report_sha256, review_holdout: true as const };
+      try {
+        const opened = await call<Answer>("run_counts", reserved);
+        if (id !== serial || !reveal.open || !reveal.isConnected) return;
+        content.append(roleReview(opened, "holdout", actions, reserved), fullReport(reserved, report_sha256));
+        progress.textContent = "";
+      } catch (e) {
+        if (id !== serial) return;
+        progress.className = "notice";
+        progress.textContent = message(e);
+      }
     });
-    box.append(el("p", { class: "notice", text: "Keep holdout results closed until you finish calibration and freeze the model. A revised model needs a new independent check." }), reveal);
+    box.append(el("p", { class: "notice", text: "Finish calibration and freeze the model before opening the holdout. Opening it shows the reserved counts and differences and lets you save the full report." }), reveal);
+  } else {
+    box.append(fullReport(request, report_sha256));
   }
-  box.append(el("div", { class: "actions" }, save),
-    el("p", { class: "hint", text: "The report includes all observations, locations, exclusions, source labels and holdout results. Save it only in a suitable study folder. The original model files stay unchanged." }), status);
   return box;
 }
 
@@ -247,6 +273,16 @@ export function renderCountsPanel(panel: HTMLElement, r: RunResults, actions: Ac
   const file = el("input", { attrs: { type: "file", id: "count-file", accept: ".csv,text/csv", "aria-describedby": "count-limits" } });
   const paste = el("textarea", { attrs: { id: "count-text", rows: "5", wrap: "off", spellcheck: "false", "aria-describedby": "count-limits" } });
   const start = button("Insert header");
+  const editor = el("div", { attrs: { id: "count-paste" } },
+    el("div", { class: "paste-heading" }, el("label", { text: "Or paste CSV text", attrs: { for: "count-text" } }), start), paste);
+  const showText = button("");
+  showText.setAttribute("aria-controls", editor.id);
+  function showEditor(open: boolean): void {
+    editor.hidden = !open;
+    showText.setAttribute("aria-expanded", String(open));
+    showText.textContent = open ? "Hide pasted CSV" : "Show pasted CSV with holdout values";
+  }
+  showText.addEventListener("click", () => showEditor(editor.hidden === true));
   const clear = button("Clear");
   const prepare = button("Review observations", true);
   const progress = el("p", { class: "hint", attrs: { role: "status" } });
@@ -254,6 +290,8 @@ export function renderCountsPanel(panel: HTMLElement, r: RunResults, actions: Ac
   let serial = 0;
   function invalidate(): void {
     serial++;
+    showText.hidden = true;
+    showEditor(true);
     output.replaceChildren();
     progress.textContent = "";
     progress.className = "hint";
@@ -301,13 +339,19 @@ export function renderCountsPanel(panel: HTMLElement, r: RunResults, actions: Ac
       if (new TextEncoder().encode(csv).length > MAX_BYTES) throw new Error("The count file exceeds 384 KiB.");
       const plan = await call<Plan>("counts_prepare", { csv });
       if (requestId !== serial) return;
+      if (plan.holdout && !selected) {
+        showText.hidden = false;
+        showEditor(false);
+      }
       const request = { csv, dir: r.dir, expected_results_sha256: signature, csv_sha256: plan.csv_sha256 };
       const compare = button("Compare with this study", true);
       const results = el("div");
       const actionStatus = el("p", { class: "hint", attrs: { role: "status" } });
       const title = el("h3", { text: "Confirm sites and roles", attrs: { tabindex: "-1" } });
       progress.textContent = `${count(plan.rows.length)} observations · ${count(plan.calibration)} calibration · ${count(plan.holdout)} holdout`;
-      output.replaceChildren(title, planTable(plan),
+      const reservation = plan.holdout ? [el("p", { class: "hint",
+        text: "Reserved counts stay hidden during calibration. The source CSV still contains them. For a blind evaluation, have someone else keep those records until the model is fixed." })] : [];
+      output.replaceChildren(title, ...reservation, planTable(plan),
         el("p", { class: "hint url", text: `CSV SHA-256 · ${plan.csv_sha256}` }),
         el("p", { text: "Confirm the date, movement and sampling group before comparing. Record the file hash in your study protocol. A changed file needs a new review." }),
         compare, actionStatus, results);
@@ -350,9 +394,8 @@ export function renderCountsPanel(panel: HTMLElement, r: RunResults, actions: Ac
     el("div", { class: "count-input" },
       el("div", { class: "count-fields" },
         el("label", { text: "Choose a local CSV file", attrs: { for: "count-file" } }), file,
-        el("div", { class: "paste-heading" }, el("label", { text: "Or paste CSV text", attrs: { for: "count-text" } }), start),
-        paste,
-        el("p", { class: "hint", attrs: { id: "count-limits" }, text: "UTF-8, up to 384 KiB or 2,000 observations. The app reads a local copy. Pasting normalizes line endings, which can change the hash." }),
+        showText, editor,
+        el("p", { class: "hint", attrs: { id: "count-limits" }, text: "UTF-8, up to 384 KiB and 2,000 observations. Choose a file to avoid displaying pasted holdout values. Pasting normalizes line endings, which can change the hash." }),
         el("div", { class: "actions" }, prepare, clear), progress,
       ),
       el("section", { class: "count-guide" },

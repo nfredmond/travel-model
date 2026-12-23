@@ -1475,7 +1475,7 @@ fn local_counts_review_roles_first_and_export_only_the_exact_report() {
     let dir = scratch("local-counts");
     let s = app(&dir);
     let csv = format!(
-        "{}\r\nA,Example,2024-10-02,24,Main,,holdout,77,1,2,3,BA,95\r\n",
+        "{}\r\nA,Example,2024-10-02,24,Main,Gate,holdout,77,1,2,3,BA,95\r\n",
         tm_run::counts::HEADER
     );
     let plan = call(&s, "counts_prepare", json!({"csv":csv})).unwrap();
@@ -1485,6 +1485,10 @@ fn local_counts_review_roles_first_and_export_only_the_exact_report() {
     );
     assert_eq!(plan["holdout"], 1);
     assert!(plan["rows"][0].get("modeled").is_none());
+    assert!(plan["rows"][0]["weekday_vehicles"].is_null());
+    let calibration = csv.replace("holdout", "calibration");
+    let open_plan = call(&s, "counts_prepare", json!({"csv":calibration})).unwrap();
+    assert_eq!(open_plan["rows"][0]["weekday_vehicles"], 95);
     let run = dir.join("run");
     write_run_json(&run, &["50007".into()], 9, tm_run::BUILD_ID);
     write_results(&run, "Example");
@@ -1493,17 +1497,19 @@ fn local_counts_review_roles_first_and_export_only_the_exact_report() {
     }
     std::fs::write(
         run.join("inputs/network_links.csv"),
-        "link_id,a_node,b_node,osm_way_ids\n1,2,3,77\n",
+        "link_id,a_node,b_node,osm_way_ids\n1,2,3,77\n2,4,5,88\n",
     )
     .unwrap();
     std::fs::write(run.join("results/link_volumes.csv"),
-        "link_id,a_node,b_node,two_way,name,ref,class,inside_region,daily_ab,daily_ba,daily_total\n1,2,3,true,Main,,local,true,50,100,150\n").unwrap();
+        "link_id,a_node,b_node,two_way,name,ref,class,inside_region,daily_ab,daily_ba,daily_total\n1,2,3,true,Main,,local,true,50,100,150\n2,4,5,true,Lake,,local,true,10,12,22\n").unwrap();
     write_json(
         &run.join("results/link_volumes.geojson"),
         &json!({
             "type":"FeatureCollection", "attribution":"Test", "license":"Example",
             "features":[{"type":"Feature","properties":{"link_id":1},
-                "geometry":{"type":"LineString","coordinates":[[-72.,44.],[-73.,43.]]}}]
+                "geometry":{"type":"LineString","coordinates":[[-72.,44.],[-73.,43.]]}},
+                {"type":"Feature","properties":{"link_id":2},
+                "geometry":{"type":"LineString","coordinates":[[-72.,44.],[-72.,45.]]}}]
         }),
     );
     let hash = tm_run::outputs::write_manifest_for(&run).unwrap();
@@ -1511,9 +1517,42 @@ fn local_counts_review_roles_first_and_export_only_the_exact_report() {
     assert!(call(&s, "run_counts", args.clone()).is_err());
     args["expected_results_sha256"] = json!(hash);
     let result = call(&s, "run_counts", args.clone()).unwrap();
-    assert_eq!(result["report"]["rows"][0]["difference"], 5.0);
-    assert!(result["report"]["rows"][0]["assignable"].is_null());
+    // No reserved volumes, aggregates or screenlines in the first view.
+    assert_eq!(result["reserved"], 1);
+    assert!(result.get("report").is_none());
+    for key in ["rows", "summaries", "screenlines"] {
+        assert_eq!(result["review"][key], json!([]));
+    }
+    args["report_sha256"] = result["report_sha256"].clone();
+    assert!(
+        call(&s, "run_export_counts", args.clone())
+            .unwrap_err()
+            .contains("holdout")
+    );
+    args["map_role"] = json!("holdout");
+    assert!(
+        call(&s, "run_counts", args.clone())
+            .unwrap_err()
+            .contains("holdout")
+    );
+    assert!(
+        call(&s, "run_export_counts", args.clone())
+            .unwrap_err()
+            .contains("holdout")
+    );
+    args.as_object_mut().unwrap().remove("map_role");
+    args["review_holdout"] = json!(true);
+    let opened = call(&s, "run_counts", args.clone()).unwrap();
+    assert_eq!(opened["report_sha256"], result["report_sha256"]);
+    assert_eq!(opened["review"]["rows"][0]["difference"], 5.0);
+    assert_eq!(opened["review"]["screenlines"][0]["observed"], 95.);
+    assert!(opened["review"]["rows"][0]["assignable"].is_null());
     args["report_sha256"] = json!("stale report");
+    assert!(
+        call(&s, "run_counts", args.clone())
+            .unwrap_err()
+            .contains("changed")
+    );
     assert!(call(&s, "run_export_counts", args.clone()).is_err());
     args["map_role"] = json!("holdout");
     // A screen map must use exactly the reviewed role and report, too.
@@ -1548,6 +1587,42 @@ fn local_counts_review_roles_first_and_export_only_the_exact_report() {
     assert_ne!(saved["path"], second["path"]);
     let bytes = std::fs::read(saved["path"].as_str().unwrap()).unwrap();
     assert_eq!(result["report_sha256"], tm_data::sha256::sha256_hex(&bytes));
+    let full: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(full["rows"][0]["weekday_vehicles"], 95);
+    // An analyst can review the calibration rows and export their map
+    // without receiving any reserved value, even in a screenline total.
+    let both =
+        format!("{csv}B,Example,2024-10-02,24,Lake,Bridge,calibration,88,2,4,5,total,21\r\n");
+    let mut request = json!({
+        "dir": display_path(&run), "csv": both, "expected_results_sha256": hash,
+        "csv_sha256": tm_data::sha256::sha256_hex(both.as_bytes())
+    });
+    let first = call(&s, "run_counts", request.clone()).unwrap();
+    assert_eq!(first["review"]["rows"][0]["difference"], 1.);
+    request["report_sha256"] = first["report_sha256"].clone();
+    request["map_role"] = json!("calibration");
+    let map = call(&s, "run_counts", request.clone()).unwrap();
+    assert_eq!(map["features"].as_array().unwrap().len(), 1);
+    assert_eq!(map["features"][0]["properties"]["site"], "B");
+    request.as_object_mut().unwrap().remove("map_role");
+    request["review_holdout"] = json!(true);
+    let last = call(&s, "run_counts", request).unwrap();
+    for (view, role, count) in [(first, "calibration", 21.), (last, "holdout", 95.)] {
+        for key in ["rows", "screenlines"] {
+            let shown = view["review"][key].as_array().unwrap();
+            assert_eq!(shown.len(), 1);
+            assert_eq!(shown[0]["role"], role);
+        }
+        // One summary for all roads and one for the local road class.
+        let groups = view["review"]["summaries"].as_array().unwrap();
+        assert_eq!(groups.len(), 2);
+        assert!(groups[0]["road_class"].is_null());
+        assert_eq!(groups[1]["road_class"], "local");
+        for group in groups {
+            assert_eq!(group["role"], role);
+            assert_eq!(group["mean_observed"], count);
+        }
+    }
     assert_eq!(
         tm_run::outputs::verify_saved_run(&run)
             .unwrap()

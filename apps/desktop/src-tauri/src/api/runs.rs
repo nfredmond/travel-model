@@ -13,8 +13,8 @@
 //! the last attempt ended. The record sits beside the folder, not in it,
 //! because `tm-run` starts only in an empty folder. A run folder made by the
 //! command line is opened by its path and remembered in
-//! `state/opened-runs.json`; the app only reads such a folder, except that a
-//! saved map image goes into its `exports` folder.
+//! `state/opened-runs.json`. Saved maps and comparisons go into its
+//! `exports` folder. The original results stay untouched.
 //!
 //! The results screen reads the run folder's own files and changes no
 //! number: `summary.json`, `notices.json`, `provenance.json`, `run.json`,
@@ -22,6 +22,7 @@
 //! `results/zone_summary.csv`, `results/external_stations.csv` when available,
 //! and the GeoJSON files the maps draw.
 
+mod count_review;
 mod stations;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -1626,45 +1627,6 @@ impl AppState {
         Ok(json!({ "opened": display_path(&dir) }))
     }
 
-    /// Read only the selected text. No model or public cache is involved.
-    fn counts_prepare(&self, args: &Value) -> Result<Value, String> {
-        let plan =
-            tm_run::counts::prepare(arg_str(args, "csv")?.as_bytes()).map_err(|e| e.to_string())?;
-        Ok(json!(plan))
-    }
-
-    /// A report can be saved only by recomputing the displayed comparison
-    /// from the original CSV and matching its exact digest.
-    fn run_counts(&self, args: &Value, save: bool) -> Result<Value, String> {
-        let (dir, folder) = self.run_dir(args)?;
-        if !folder.finished {
-            return Err("Choose a finished study to compare weekday counts.".into());
-        }
-        let expected = arg_str(args, "expected_results_sha256")?;
-        let report = tm_run::counts::compare(
-            &dir,
-            arg_str(args, "csv")?.as_bytes(),
-            arg_str(args, "csv_sha256")?,
-            Some(expected),
-        )
-        .map_err(|e| e.to_string())?;
-        if args.get("map_role").is_some() {
-            let (role, name) = match arg_str(args, "map_role")? {
-                "calibration" => (tm_run::counts::Role::Calibration, "weekday-calibration"),
-                "holdout" => (tm_run::counts::Role::Holdout, "weekday-holdout"),
-                _ => return Err("Choose either calibration or holdout links.".into()),
-            };
-            Self::checked_report(&report, args)?;
-            let layer = tm_run::counts::geojson(&dir, &report, role).map_err(|e| e.to_string())?;
-            if !save {
-                return Ok(layer);
-            }
-            let bytes = serde_json::to_vec(&layer).map_err(|e| e.to_string())?;
-            return Self::save_export(&dir, name, "geojson", &bytes);
-        }
-        Self::comparison_result(&dir, "weekday-counts", &report, args, save)
-    }
-
     fn run_pairs(&self, args: &Value, save: bool) -> Result<Value, String> {
         let (dir, folder) = self.run_dir(args)?;
         let expected = arg_str(args, "expected_results_sha256")?;
@@ -1687,21 +1649,21 @@ impl AppState {
         Self::comparison_result(&dir, "adjustment-pairs", &report, args, save)
     }
 
-    fn report_bytes(report: &impl Serialize) -> Result<(Vec<u8>, String), String> {
+    /// A later view or export must refer to the exact comparison just made.
+    fn report_bytes(
+        report: &impl Serialize,
+        args: &Value,
+        require_match: bool,
+    ) -> Result<(Vec<u8>, String), String> {
         let mut bytes = serde_json::to_vec_pretty(report).map_err(|e| e.to_string())?;
         bytes.push(b'\n');
         let hash = tm_data::sha256::sha256_hex(&bytes);
-        Ok((bytes, hash))
-    }
-
-    fn checked_report(report: &impl Serialize, args: &Value) -> Result<Vec<u8>, String> {
-        let (bytes, hash) = Self::report_bytes(report)?;
-        if hash != arg_str(args, "report_sha256")? {
+        if require_match && hash != arg_str(args, "report_sha256")? {
             return Err(
-                "The comparison changed. Review it again before mapping or exporting.".into(),
+                "The comparison changed. Review the original inputs and compare again.".into(),
             );
         }
-        Ok(bytes)
+        Ok((bytes, hash))
     }
 
     fn comparison_result(
@@ -1711,11 +1673,10 @@ impl AppState {
         args: &Value,
         save: bool,
     ) -> Result<Value, String> {
+        let (bytes, hash) = Self::report_bytes(report, args, save)?;
         if !save {
-            let (_, hash) = Self::report_bytes(report)?;
             return Ok(json!({"report":report,"report_sha256":hash}));
         }
-        let bytes = Self::checked_report(report, args)?;
         Self::save_export(dir, name, "json", &bytes)
     }
 
