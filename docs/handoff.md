@@ -1,5 +1,7 @@
 # Travel Model 0.1.0 verification and limits
 
+This record describes the 0.1.0 Windows preview. For current work, start with the [0.2.0 development handoff](milestone.md). Its tests and publication status are separate.
+
 December 14, 2026 · Windows 11 x64 · Model build `10e6d4951b1b4682bb76eb0af7d2cb67`
 
 **Regional estimates are uncalibrated.** The model uses travel behavior borrowed from the San Francisco Bay Area. Use local observations to assess a result before relying on it. The [planner guide](planner-guide.md) explains how to inspect coverage, convergence, traffic counts and sources.

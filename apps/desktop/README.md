@@ -1,5 +1,7 @@
 # Desktop app
 
+This source builds the **0.2.0 development preview**. The [distribution guide](../../docs/distribution.md) covers the public download, prior studies, upgrade checks and signing options. See the [development record](../../docs/milestone.md) for tests and open issues.
+
 For the Windows walkthrough, see the [planner guide](../../docs/planner-guide.md). The Tauri 2 app uses Rust and TypeScript. A run models one weekday. Review the local evidence in every case.
 
 The engine uses methods from ActivitySim 1.6.0 and AequilibraE 1.7.2. See the [source comparisons](../../docs/parity-ledger.md) and [third-party notices](../../THIRD-PARTY-NOTICES.md).
@@ -56,7 +58,11 @@ pnpm tauri dev
 
 ```powershell
 pnpm build                      # type check and build the front end into dist/
+node --test "scripts/*.test.mjs"
+node scripts/third-party-notices.mjs --check
+node scripts/rust-notices.mjs --check --require-complete
 cd src-tauri
+Remove-Item Env:\TM_PACK_DIR -ErrorAction SilentlyContinue # exercise resource discovery
 cargo test --locked             # commands, browser-mode server, ledger parser
 cargo clippy --locked --all-targets -- -D warnings
 cargo fmt --check
@@ -136,8 +142,13 @@ The window calls the Tauri command `api` with `{ cmd, args }`; browser mode post
 | `runs_list` | none | `runs` (see below), `runs_dir` |
 | `run_open` | `path` (a full path; quotes around it are dropped) | `run`: the entry for that folder, which must hold a `run.json` this program wrote. A folder outside the runs folder is remembered in `state\opened-runs.json` |
 | `run_forget` | `dir` | `removed`: true when the folder was on the list of opened folders. Nothing in the folder changes |
-| `run_results` | `dir` (a finished run folder) | `dir`, `model_status`, `run` (`run.json`), `finished_utc` (from the run timings when available), `integrity` (saved file checks), `summary` (`summary.json`), `notices` (`notices.json`), `provenance` (`{about, records, notices}` from `provenance.json`), `timings` (`{stages}`), `reality_check` (see below), `zones` (`{file, columns, rows}`: `results/zone_summary.csv` as text cells), `pack` (the saved donor description when available, with the status of the installed copy) |
+| `run_results` | `dir` (a finished run folder) | `dir`, `model_status`, `run` (`run.json`), `finished_utc` (from the run timings when available), `integrity` (saved file checks), `summary` (including a reconstructed target assessment where applicable), `through_pairing` (verified station crossings or null), `notices`, `provenance` (`{about, records, notices}`), `timings` (`{stages}`), `reality_check` (see below), `zones` (`{file, columns, rows}` from `results/zone_summary.csv`), `pack` (saved donor description and installed status) |
 | `run_geojson` | `dir`, `layer` (`links`, `zones`, or `centroids`) | `file` (the path inside the run folder) and `geojson`, as the run wrote it |
+| `counts_prepare` | `csv` text | Site identities, roles, totals by role and exact CSV SHA-256. Reserved vehicle counts are null. No model values. |
+| `run_counts` | `dir`, `expected_results_sha256`, `csv`, `csv_sha256` | Check both roles together. Return the calibration `review`, number of `reserved` records and full `report_sha256`. Supply that digest and `review_holdout: true` for a separate holdout view. A digest and `map_role` request the matching single-role GeoJSON without saving. |
+| `run_export_counts` | The same inputs plus `report_sha256` and optional `map_role` | Recompute and compare the full digest before saving JSON in `exports`. A map role of `calibration` or `holdout` selects just the matched GeoJSON lines for that role. A holdout map or any export containing reserved records also requires `review_holdout: true`. |
+| `run_pairs` | `dir`, `expected_results_sha256`, `other_dirs` | Reverified report for at least two complete borrowed and adjusted pairs, with `report_sha256`. |
+| `run_export_pairs` | The same inputs plus `report_sha256` | Recompute and save the matching JSON report in `exports`. |
 | `run_show_folder` | `dir` (a run folder) | `opened`: the folder shown in File Explorer |
 | `run_export_image` | `dir`, `name`, `png_base64` (PNG, optional data URL prefix, up to 24 MB), `expected_results_sha256` (the open run's signature, or null if the image carries the file warning) | Returns `path`, `folder` and `bytes`. The image goes into `exports` in the run folder. In browser mode this command allows up to 33 MB. Other commands allow 1 MB. |
 
@@ -162,6 +173,14 @@ A `job` is `{id, kind, state, message, region, steps, file_label, bytes_done, by
 **Stopping.** `job_cancel` sets the run's cancel flag, and the run stops between steps, which can take a minute inside the demand model. If the process ends before the app marks a run complete, the next start reports a saved `running` record as interrupted. The app flushes settings, run records, images and stage checkpoints before replacing their prior files. Resume requires intact records for the same run and build. A disk failure can still require restoring a backup or starting again.
 
 ## The results screen
+
+See [local evaluation](../../docs/local-evaluation.md) for the workflow and [evidence tools](../../docs/evidence-tools.md) for the supported data formats. The app reads the original comparison from the study. Later CLI comparisons are separate exports. The 0.2.0 app reconstructs target status for older runs in memory. Missing observations remain unavailable. The local comparison panels require a verified run.
+
+The interface keeps [count review](src/results-counts.ts) and [seed review](src/results-pairs.ts) separate. Their shared [display helpers](src/evidence.ts) handle role descriptions, boundary coverage and warnings. The Rust commands recalculate every export. Changing a selection clears its previous report. The desktop reads an explicitly selected local CSV or pasted text. Browser mode sends that text only to the local app process. The [role check](src-tauri/src/api/runs/count_review.rs) limits accidental disclosure. The original CSV remains available to its owner. Keep blind evaluations in separate custody.
+
+The [station check](src-tauri/src/api/runs/stations.rs) compares `results/external_stations.csv` with the inventory and summary. Each through trip accounts for two distinct station ends. A station cannot have more paired crossings than trips or a larger target than its daily input. Missing or inconsistent evidence withholds the breakdown.
+
+The [count map](src/count-map.ts) temporarily reuses the current map and its network. The [overlay](src/count-overlay.ts) draws signed differences and arrows on the existing label canvas. Each view has one role and movement. Rust has already reversed the BA geometry. The site list includes all matched records for the selected movement, even if some labels do not fit. Closing the dialog restores the ordinary layer, camera and keyboard focus. PNG export is unavailable during count review.
 
 The screen opens a finished run folder. MapLibre draws roads and zones from `results/link_volumes.geojson` and `inputs/zones.geojson`. The app draws labels locally without an external tile or glyph service. The route comparison under Reality check opens an example link on the daily map and can return keyboard focus to the same route.
 
@@ -255,7 +274,7 @@ pwsh -File apps/desktop/scripts/test-packaging.ps1
 
 Use `-Installed` for the default per-user silent installation. It checks the uninstall entry and both shortcut targets and app IDs. Omit the switch for a directory that contains only the staged payload. For MSI, the verifier reads the platform, installation scope, product name, publisher, version, upgrade code and Start menu app ID from the installer database.
 
-The last command checks unchanged inputs and 32 deliberate defects, including swapped installer markers, altered executable bytes, incorrect product identities and local build paths in two text encodings. It uses private copies under `target/review-packaging/` and leaves the source pack and build outputs unchanged.
+The last command checks unchanged inputs and 36 deliberate defects, including swapped installer markers, altered executable bytes, incorrect product identities, incorrect MSI removal shortcuts and local build paths in two text encodings. It uses private copies under `target/review-packaging/` and leaves the source pack and build outputs unchanged.
 
 The build ID covers the engine sources, manifests and lockfiles. It detects stale binaries but does not authenticate the build, cover the desktop interface code or establish how the installer behaves on a different Windows configuration. Test a model run separately. The workflow also runs `--self-test` on the installed copy.
 
@@ -286,7 +305,7 @@ Five existing crates declare MPL-2.0: `cssparser`, `cssparser-macros`, `dtoa-sho
 6. Silently installs NSIS on the runner, checks the per-user registry entry, Start menu and desktop shortcuts, compares all installed app resources, runs `--self-test`, uninstalls, and checks cleanup. The separate manifest check confirms `asInvoker`; the runner's administrator account alone would not establish that.
 7. Requires complete Rust license texts, then attaches both installers, the portable ZIP, `CONTENTS-SHA256.txt`, and `SHA256SUMS.txt` to a draft release. A person publishes the draft. Reruns update draft assets and release text and refuse to change a published release.
 
-The workflow uses its built-in `GITHUB_TOKEN`, with `contents: write` on the release job. These changes have not been run on GitHub. `.github/workflows/ci.yml` checks the app without making installers.
+The workflow gives only the release job permission to write release assets. The [CI workflow](../../.github/workflows/ci.yml) builds the app without installers on pull requests. Repository branch pushes and the release verification job also build the installers and exercise [fresh installs and upgrades](scripts/test-upgrade.ps1) on a disposable GitHub-hosted Windows runner. Never run that script on a personal installation. Use [package extraction and controls](#build-and-check-release-packages-locally) for local verification. Any draft is a prerelease pending an explicit publication decision.
 
 ## Windows upgrade identity
 
