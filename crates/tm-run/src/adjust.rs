@@ -174,6 +174,8 @@ use crate::regionbuild::RegionState;
 use crate::skims::SkimSet;
 use crate::{FeedbackOptions, Result, RunError, Stage};
 
+pub mod fit;
+
 /// The label of a run that adjusts its constants until the adjustment has
 /// ended: what `run.json` says while the run is under way.
 pub const PROVISIONAL_STATUS: &str = "uncalibrated model with borrowed coefficients. Adjustment to ACS and LODES targets is in progress. Coefficients are not locally estimated";
@@ -390,6 +392,9 @@ pub struct Measures {
     /// Commuters by mode group, the reference first.
     pub mode: Vec<Share>,
     pub distance: Option<Distance>,
+    /// Comparison or extraction failures, keyed by the original comparison.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unavailable: BTreeMap<String, String>,
 }
 
 fn cell(c: &Comparison, table: &str, row: &str, col: &str) -> std::result::Result<f64, String> {
@@ -452,8 +457,8 @@ pub fn distance_means(c: &Comparison) -> std::result::Result<Distance, String> {
     })
 }
 
-/// What is still outside the tolerance, one phrase each; empty when every
-/// target is matched.
+/// Available targets outside tolerance. Missing evidence is reported by
+/// [fit::assess] and does not justify another numerical update.
 pub fn outside(m: &Measures) -> Vec<String> {
     let mut out = Vec::new();
     for (what, list) in [("vehicles", &m.auto), ("commute mode", &m.mode)] {
@@ -467,7 +472,7 @@ pub fn outside(m: &Measures) -> Vec<String> {
         }
     }
     if let Some(d) = m.distance
-        && (100.0 * (d.model / d.target - 1.0)).abs() > DISTANCE_TOLERANCE_PERCENT
+        && fit::distance_error(d).is_some_and(|x| x.abs() > DISTANCE_TOLERANCE_PERCENT)
     {
         out.push(format!(
             "mean distance: model {:.2} miles, target {:.2}",
@@ -1041,19 +1046,12 @@ pub fn check_label(status: &str) -> String {
 
 /// Said beside the targets in the reality check.
 pub fn check_summary(rec: &AdjustRecord) -> Vec<String> {
+    let fit = fit::profile(&rec.passes, rec.after.as_ref());
     let mut out = vec![
-        format!(
-            "This run adjusted the borrowed model's constants: the auto ownership constants, the work tour mode constants, and the workplace distance terms, toward the targets below over {} demand runs ({}). Every time and cost coefficient is as borrowed. The model is still not estimated from local data.",
-            rec.passes.len(),
-            if rec.reached {
-                "the last within every tolerance".to_string()
-            } else {
-                "the last still outside a tolerance; summary.json, constant_adjustment, lists what".to_string()
-            }
-        ),
-        "The comparisons marked as targets were aimed at on purpose, so a close match there is expected and is not evidence. The other comparisons (commute time, home-to-work flows by tract, traffic counts, transit boardings) were not targets and are the ones that say something about the adjusted model.".to_string(),
-        "Not adjusted, because no public source observes them for the region: non-work destinations, non-work mode shares, and every constant of the other tour purposes and of trip mode choice. The work tour taxi and ride-hail constants are not adjusted either: ACS counts almost no taxicab commuters, and chasing that share moved them by the equal of hundreds of minutes of travel time.".to_string(),
-        "The work-from-home share is the target of the work-from-home step in every run, adjusted or not.".to_string(),
+        format!("In the final model, {}. The last of {} demand runs on fixed travel times had {}. These tolerances guide adjustment. The model remains uncalibrated.",fit.final_loop.describe(), rec.passes.len(),fit.fixed_skim.describe()),
+        "A close match to a target is not evidence of independent validation. Commute flows share LODES with jobs and distance. Some traffic counts supply boundary volumes or class medians. Check the source and population before treating any comparison as independent.".to_string(),
+        "The adjustment leaves time and cost coefficients, non-work destinations and mode constants, trip mode constants, and work taxi and ride-hail constants as borrowed. The public data read here do not establish local non-work behavior.".to_string(),
+        "Work from home has a separate ACS target when that table is available.".to_string(),
     ];
     for n in &rec.not_adjusted {
         out.push(n.clone());
@@ -1182,11 +1180,22 @@ impl<'a> Observed<'a> {
 fn measures_of(cs: &[(&'static str, std::result::Result<Comparison, String>); 3]) -> Measures {
     let mut m = Measures::default();
     for (key, c) in cs {
-        let Ok(c) = c else { continue };
-        match *key {
-            "vehicles_available" => m.auto = auto_shares(c).unwrap_or_default(),
-            "commute_mode" => m.mode = mode_shares(c).unwrap_or_default(),
-            _ => m.distance = distance_means(c).ok(),
+        let result = match c {
+            Err(e) => Err(e.clone()),
+            Ok(c) => match *key {
+                "vehicles_available" => auto_shares(c).map(|v| m.auto = v),
+                "commute_mode" => mode_shares(c).map(|v| m.mode = v),
+                _ => distance_means(c).and_then(|d| {
+                    m.distance = Some(d);
+                    fit::distance_error(d).map(|_| ()).ok_or_else(|| {
+                        "Mean distance needs a positive observation and nonnegative model miles."
+                            .to_string()
+                    })
+                }),
+            },
+        };
+        if let Err(reason) = result {
+            m.unavailable.insert(key.to_string(), reason);
         }
     }
     m
@@ -1322,15 +1331,16 @@ fn describe_pass(p: &PassRecord) -> String {
             )
         }))
         .collect();
+    let examples = if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", parts.join(", "))
+    };
     format!(
-        "Constant adjustment, pass {}: {}; {}.",
+        "Constant adjustment, pass {} on fixed travel times. {}.{}",
         p.pass,
-        parts.join(", "),
-        if p.outside.is_empty() {
-            "every target within its tolerance".to_string()
-        } else {
-            format!("{} outside the tolerance", p.outside.len())
-        }
+        fit::assess(&p.measures).describe(),
+        examples
     )
 }
 
@@ -1380,25 +1390,24 @@ pub fn adjust_stage(
             .ok_or_else(|| stage_err("the demand run kept no tables"))?;
         let model = model_run(&work.join("tables"), &tables, &status)?;
         let cs = obs.comparisons(&model);
+        let measures = measures_of(&cs);
         if pass == 1 {
             for (key, c) in &cs {
-                match c {
-                    Ok(c) => {
-                        let (what, source) = target_text(key, c);
-                        rec.targets.push(((*key).to_string(), what));
-                        rec.sources.push(source);
-                    }
-                    Err(e) => rec.not_adjusted.push(format!(
-                        "Not adjusted for want of observed data: the {} target ({e}).",
+                if let Some(reason) = measures.unavailable.get(*key) {
+                    rec.not_adjusted.push(format!(
+                        "No usable {} target. {reason}",
                         key.replace('_', " ")
-                    )),
+                    ));
+                } else if let Ok(c) = c {
+                    let (what, source) = target_text(key, c);
+                    rec.targets.push(((*key).to_string(), what));
+                    rec.sources.push(source);
                 }
             }
             for n in rec.not_adjusted.clone() {
                 ctx.warning("constant-adjustment", n);
             }
         }
-        let measures = measures_of(&cs);
         let out = outside(&measures);
         let p = PassRecord {
             pass,
@@ -1409,7 +1418,7 @@ pub fn adjust_stage(
         ctx.step(describe_pass(&p), pass, MAX_UPDATES + 1);
         if p.outside.is_empty() || pass > MAX_UPDATES || rec.targets.is_empty() {
             rec.finished = true;
-            rec.reached = p.outside.is_empty();
+            rec.reached = fit::assess(&p.measures).all_within;
         } else {
             let earlier = distance_history(&rec.passes);
             rec.next = update(&shifts, &p.measures, &nests, &earlier);
@@ -1427,22 +1436,13 @@ pub fn adjust_stage(
     for p in &rec.passes {
         ctx.info("constant-adjustment", describe_pass(p));
     }
-    let tail = if rec.reached {
-        format!(
-            "Constant adjustment: every target was within its tolerance after {} demand run(s).",
-            rec.passes.len()
-        )
-    } else {
-        format!(
-            "Constant adjustment: after {} demand runs ({} updates, the cap) these were still outside the tolerance: {}. The run uses the constants of the last pass.",
-            rec.passes.len(),
-            rec.passes.len().saturating_sub(1),
-            rec.passes
-                .last()
-                .map(|p| p.outside.join("; "))
-                .unwrap_or_default()
-        )
-    };
+    let fixed = fit::profile(&rec.passes, None).fixed_skim;
+    rec.reached = fixed.all_within;
+    let tail = format!(
+        "After {} demand run(s) on fixed travel times, {}. The model uses the constants from the last measured pass. The final loop can change this fit.",
+        rec.passes.len(),
+        fixed.describe()
+    );
     if rec.reached {
         ctx.info("constant-adjustment", tail);
     } else {
@@ -1470,7 +1470,6 @@ pub fn finish(ctx: &mut RunContext<'_>, st: &RegionState, rec: &mut AdjustRecord
         .map(|p| p.measures.clone())
         .unwrap_or_default();
     rec.constants = constant_rows(&files, &before, Some(&after));
-    let left = outside(&after);
     rec.after = Some(after);
     let dir = ctx.paths.inputs.join(DIR);
     write_file(
@@ -1478,17 +1477,16 @@ pub fn finish(ctx: &mut RunContext<'_>, st: &RegionState, rec: &mut AdjustRecord
         table_csv(&rec.constants, &rec.status),
     )?;
     write_json(&dir.join(RECORD_FILE), rec)?;
-    ctx.info(
-        "constant-adjustment",
-        format!(
-            "In the reported results, after the loop with the adjusted constants, {}. Matching a target is expected and says nothing about the model; the comparisons that were not targets do. inputs/adjusted_constants/adjusted_constants.csv lists every constant changed, with its borrowed and adjusted values, its target, and the model before and after.",
-            if left.is_empty() {
-                "every target is still within its tolerance".to_string()
-            } else {
-                format!("these differ from their targets by more than the tolerance: {}", left.join("; "))
-            }
-        ),
+    let fit = fit::profile(&rec.passes, rec.after.as_ref()).final_loop;
+    let message = format!(
+        "After the final feedback loop, {}. See constant_adjustment.fit in summary.json for individual targets and inputs/adjusted_constants/adjusted_constants.csv for changed constants. This fit cannot establish independent validity.",
+        fit.describe()
     );
+    if fit.all_within {
+        ctx.info("constant-adjustment", message);
+    } else {
+        ctx.warning("constant-adjustment", message);
+    }
     Ok(())
 }
 
@@ -1516,6 +1514,7 @@ pub fn change_text(rec: &AdjustRecord) -> String {
 
 /// The `constant_adjustment` section of `summary.json`.
 pub fn summary_json(rec: &AdjustRecord) -> serde_json::Value {
+    let fit = fit::profile(&rec.passes, rec.after.as_ref());
     serde_json::json!({
         "about": "Plan level 3: the borrowed coefficients with their constants adjusted to public data for the region. Targets: households by vehicles available (ACS B25044), commute mode of workers who travel by car, carpool, transit, walking, or bicycle (ACS B08301; taxi and ride hail are left out on both sides and their constants stay as borrowed, because ACS counts almost no taxicab commuters), and the mean straight-line home-to-work distance inside the region (LODES), each measured as the reality check measures it. Moved: the auto ownership constants, the work tour carpool, transit, walk, and bicycle constants (the same shift in each auto sufficiency segment), and the workplace distance terms (one factor, updated by the secant method). Every time and cost coefficient is as borrowed. Not adjusted, because no public source observes them for the region: non-work destinations and non-work mode shares. A target matched says nothing about the model; the reality check marks the comparisons used as targets. The model is not locally estimated.",
         "method": method_text(),
@@ -1525,7 +1524,9 @@ pub fn summary_json(rec: &AdjustRecord) -> serde_json::Value {
         "not_adjusted": rec.not_adjusted,
         "settings": settings_json(),
         "demand_runs": rec.passes.len(),
-        "within_tolerance_after_last_pass": rec.reached,
+        "within_tolerance_after_last_pass": fit.fixed_skim.all_within,
+        "within_tolerance_after_final_loop": fit.final_loop.all_within,
+        "fit": fit,
         "passes": rec.passes,
         "after_final_loop": rec.after,
         "outside_tolerance_after_final_loop": rec.after.as_ref().map(outside),

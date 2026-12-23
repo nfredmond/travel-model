@@ -259,3 +259,8 @@ What changed from the starting plan in the project brief, and why. Newest entrie
 
 188. **Verify each Windows installer against its expected executable.** Tauri writes a three-byte format identifier when it builds an installer. The verifier derives the expected hash from the portable executable and the known identifier for that installer. Any other byte change fails the check.
 189. **Read automatic worker selection in the repeatability audit.** The desktop app records zero for automatic selection. The independent check now accepts that setting and still rejects negative, fractional and Boolean values. A restarted Washington County run with one worker matched the original automatic run.
+
+## December 22, 2026
+
+190. **Preserve the original check.** A repeat comparison could give a changed trip table a new manifest and replace the observation vintage. Verify the saved outputs, study status, working inputs and donor pack before reading the cache and again before export. Write a separate dated comparison. Older studies without working checksums require an explicit cache and an unverified label.
+191. **Report the final fit of every adjustment target.** An empty list of misses also occurred with missing data. Count all five ownership shares, five rescaled mode shares and one mean distance at each stage. Keep missing targets separate from misses. Retain the original update limits and tolerances. A numerical match cannot establish independent validity.

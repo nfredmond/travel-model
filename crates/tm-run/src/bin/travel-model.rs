@@ -63,9 +63,10 @@ RUN OPTIONS
                        (statistical use only), which the program prints
   --adjust-constants   after the feedback loop, shift the borrowed model's
                        constants (auto ownership, work tour mode) and its
-                       workplace distance terms until the model matches ACS
+                       workplace distance terms toward targets for ACS
                        vehicles available, ACS commute mode, and the LODES
                        mean home-to-work distance, then run the loop again.
+                       Check final fit and missing targets in summary.json.
                        Time and cost coefficients stay as borrowed, and the
                        results are labeled as adjusted, not locally
                        estimated. Off by default. It adds up to six demand

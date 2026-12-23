@@ -22,6 +22,142 @@ fn nests() -> BTreeMap<String, f64> {
     nest_scales(&configs()).unwrap()
 }
 
+#[test]
+fn empty_targets_never_mean_every_target_matched() {
+    let pass = PassRecord {
+        pass: 1,
+        shifts: Shifts::default(),
+        measures: Measures::default(),
+        outside: vec![],
+    };
+    assert!(!describe_pass(&pass).contains("every target within"));
+    let legacy = AdjustRecord {
+        passes: vec![pass],
+        finished: true,
+        reached: true,
+        after: Some(Measures::default()),
+        ..AdjustRecord::default()
+    };
+    let summary = summary_json(&legacy);
+    assert_eq!(summary["within_tolerance_after_last_pass"], false);
+    assert_eq!(summary["fit"]["final_loop"]["unavailable"], 11);
+    assert_eq!(summary["fit"]["final_loop"]["all_within"], false);
+    assert!(check_summary(&legacy)[0].contains("11 unavailable"));
+}
+
+fn complete_measures() -> Measures {
+    Measures {
+        auto: tm_check::vehicles::CATEGORIES
+            .iter()
+            .map(|k| share(k, 20.0, 20.0))
+            .collect(),
+        mode: ["drove_alone", "carpool", "transit", "walk", "bicycle"]
+            .iter()
+            .map(|k| share(k, 20.0, 20.0))
+            .collect(),
+        distance: Some(Distance {
+            target: 10.0,
+            model: 10.0,
+        }),
+        ..Measures::default()
+    }
+}
+
+#[test]
+fn the_final_fit_rechecks_every_target_and_preserves_a_worse_result() {
+    let first = complete_measures();
+    let mut last = first.clone();
+    last.auto[0].model = 20.5;
+    last.auto[1].model = 19.5;
+    let mut after = last.clone();
+    after.mode[2].model = 0.0;
+    after.mode[4].model = 40.0;
+    after.distance.as_mut().unwrap().model = 10.21;
+    let p = |pass, measures: Measures| PassRecord {
+        pass,
+        shifts: Shifts::default(),
+        outside: outside(&measures),
+        measures,
+    };
+    let rec = AdjustRecord {
+        passes: vec![p(1, first), p(2, last)],
+        after: Some(after),
+        finished: true,
+        reached: true,
+        ..AdjustRecord::default()
+    };
+    let summary = summary_json(&rec);
+    assert_eq!(summary["within_tolerance_after_last_pass"], true);
+    assert_eq!(summary["within_tolerance_after_final_loop"], false);
+    let f = &summary["fit"]["final_loop"];
+    assert_eq!(f["within"], 8);
+    assert_eq!(f["outside"], 3);
+    assert_eq!(f["unavailable"], 0);
+    assert_eq!(f["rows"][7]["zero_model"], true);
+    assert_eq!(f["rows"][7]["difference"], -20.);
+    assert!((f["rows"][10]["difference"].as_f64().unwrap() - 2.1).abs() < 1e-12);
+    assert!(check_summary(&rec)[0].contains("3 outside"));
+    let mut old = summary.clone();
+    old.as_object_mut().unwrap().remove("fit");
+    assert_eq!(
+        serde_json::to_value(fit::from_saved_summary(&old).unwrap()).unwrap(),
+        summary["fit"]
+    );
+    old["settings"]["share_tolerance_points"] = serde_json::json!(1.5);
+    assert!(fit::from_saved_summary(&old).is_none());
+}
+
+#[test]
+fn partial_targets_are_not_a_match_and_zero_distance_is_not_a_denominator() {
+    let mut m = complete_measures();
+    m.mode.pop();
+    m.auto.push(m.auto[0].clone());
+    m.distance = Some(Distance {
+        target: 0.0,
+        model: 0.0,
+    });
+    let fit = fit::assess(&m);
+    assert!(!fit.all_within);
+    assert_eq!((fit.within, fit.outside, fit.unavailable), (8, 0, 3));
+    assert!(fit.rows[10].difference.is_none());
+    assert!(fit.rows[10].reason.as_deref().unwrap().contains("positive"));
+    let m = measures_of(&[
+        ("vehicles_available", Err("missing ACS ownership".into())),
+        ("commute_mode", Err("missing ACS workers".into())),
+        ("commute_distance", Err("missing LODES".into())),
+    ]);
+    let fit = fit::assess(&m);
+    assert_eq!(fit.unavailable, 11);
+    assert_eq!(fit.rows[6].reason.as_deref(), Some("missing ACS workers"));
+    assert_eq!(fit.rows[10].reason.as_deref(), Some("missing LODES"));
+}
+
+#[test]
+fn later_observations_cannot_substitute_for_the_original_adjustment_target() {
+    let mut after = complete_measures();
+    let p = PassRecord {
+        pass: 1,
+        shifts: Shifts::default(),
+        outside: vec![],
+        measures: after.clone(),
+    };
+    after.distance = Some(Distance {
+        target: 11.,
+        model: 11.,
+    });
+    let report = fit::profile(&[p], Some(&after));
+    assert!(report.fixed_skim.all_within);
+    assert_eq!(report.final_loop.unavailable, 1);
+    assert!(!report.final_loop.all_within);
+    assert!(
+        report.final_loop.rows[10]
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("changed")
+    );
+}
+
 // ---------------------------------------------------------------------------
 // The update rule
 // ---------------------------------------------------------------------------
@@ -48,6 +184,7 @@ fn the_update_is_the_log_ratio_relative_to_the_reference() {
             target: 5.4,
             model: 4.7,
         }),
+        ..Measures::default()
     };
     let n = nests();
     let u = update(&Shifts::default(), &m, &n, &[]);
@@ -307,6 +444,7 @@ fn the_tolerance_is_half_a_point_and_two_percent_of_distance() {
             target: 5.0,
             model: 5.09,
         }),
+        ..Measures::default()
     };
     assert!(outside(&m).is_empty());
     m.auto[0].model = 7.6;
@@ -705,6 +843,7 @@ fn the_table_lists_every_change_with_before_and_after() {
             target: 5.39,
             model: 4.71,
         }),
+        ..Measures::default()
     };
     let mut after = before.clone();
     after.auto[0].model = 41.5;
