@@ -1095,6 +1095,74 @@ fn results_check_the_stored_files_and_report_changes_without_repairing_them() {
 }
 
 #[test]
+fn two_station_ends_make_one_through_trip_and_unpaired_ends_remain_visible() {
+    let dir = scratch("through-pairing");
+    let s = app(&dir);
+    let run = dir.join("station study");
+    write_run_json(&run, &["50007".into()], 3, tm_run::BUILD_ID);
+    write_results(&run, "Test county");
+    for name in [
+        "README.txt",
+        "results/link_volumes.csv",
+        "results/trips.csv",
+    ] {
+        std::fs::write(run.join(name), b"original").unwrap();
+    }
+    let load = || call(&s, "run_results", json!({"dir":display_path(&run)})).unwrap();
+    let mut summary = read_json(&run.join("summary.json")).unwrap();
+    summary["external_and_trucks"] = json!({
+        "stations":3, "station_daily_volume": 330., "through_vehicle_trips": 10.5
+    });
+    write_json(&run.join("summary.json"), &summary);
+    let path = run.join("results/external_stations.csv");
+    let original = concat!(
+        "station_id,road,side,class,daily_volume,through_target,through_assigned\n",
+        "3,West Rd,west,principal arterial,120,10.5,10.5\n",
+        "4,\"East, Hwy\",east,freeway or expressway,200,110.5,10.5\n",
+        "2,Pine,north,collector,10,0,0\n"
+    );
+    std::fs::write(&path, original).unwrap();
+    tm_run::outputs::write_manifest_for(&run).unwrap();
+    let results = load();
+    assert_eq!(results["integrity"]["verified"], true);
+    let pairing = &results["through_pairing"];
+    assert_eq!(pairing["target_ends"], 121.);
+    assert_eq!(pairing["paired_ends"], 21.);
+    assert_eq!(pairing["stations"][0]["road"], "East, Hwy");
+    assert_eq!(pairing["stations"][0]["id"], 4);
+    assert_eq!(pairing["stations"][1]["id"], 3);
+    assert_eq!(pairing["stations"][2]["target"], 0.);
+    // An unverified file must never supply an otherwise plausible breakdown.
+    std::fs::write(&path, original.replace("East", "North")).unwrap();
+    let changed = load();
+    assert_eq!(changed["integrity"]["verified"], false);
+    assert!(changed["through_pairing"].is_null());
+    // Even a complete inventory is insufficient if the station table is incomplete
+    // or disagrees with the through trips in the summary. Even when totals
+    // match, every trip needs two distinct ends and a feasible target.
+    for bad in [
+        original
+            .replace("10.5,10.5\n4,", "10.5,9.5\n4,")
+            .replace("110.5,10.5", "110.5,11.5"),
+        original.replace("110.5,10.5", "201,10.5"),
+        original.replace("110.5,10.5", "110.5,10"),
+        original.replace("110.5,10.5", "9,10.5"),
+        original.replace("2,Pine", "3,Pine"),
+        original.replace("120,10.5", "12,10.5"),
+        original.replace("110.5", "NaN"),
+        original.replace("through_assigned", "through_trips"),
+        original.lines().take(3).collect::<Vec<_>>().join("\n"),
+    ] {
+        std::fs::write(&path, &bad).unwrap();
+        tm_run::outputs::write_manifest_for(&run).unwrap();
+        let unavailable = load();
+        assert_eq!(unavailable["integrity"]["verified"], true);
+        assert!(unavailable["through_pairing"].is_null(), "{bad}");
+    }
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn results_are_read_from_the_run_folders_own_files() {
     let dir = scratch("results");
     let s = app(&dir);

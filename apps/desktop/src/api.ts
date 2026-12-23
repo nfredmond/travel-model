@@ -849,6 +849,21 @@ export interface PackFacts {
   recorded_with_run: boolean;
 }
 
+/** Each through trip uses two boundary stations. These are station ends. */
+export interface ThroughPairing {
+  target_ends: number;
+  paired_ends: number;
+  stations: {
+    id: number;
+    road: string;
+    side: string;
+    class: string;
+    daily_volume: number;
+    target: number;
+    paired: number;
+  }[];
+}
+
 export interface RunResults {
   dir: string;
   integrity: { verified: true; files: number; results_sha256: string } | { verified: false; problem: string };
@@ -870,6 +885,7 @@ export interface RunResults {
   };
   finished_utc: string | null;
   summary: RunSummary;
+  through_pairing: ThroughPairing | null;
   notices: { count: number; warnings: number; needing_verification: number; notices: RunNotice[] };
   provenance: { about: string; records: ProvenanceRecord[]; notices: Notice[] };
   timings: { stages: { stage: string; seconds: number; resumed: boolean }[] } | null;

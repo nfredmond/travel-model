@@ -1,4 +1,4 @@
-import type { FitRow, RunSummary, StageFit } from "./api";
+import type { FitRow, RunSummary, StageFit, ThroughPairing } from "./api";
 
 type External = RunSummary["external_and_trucks"];
 
@@ -47,6 +47,14 @@ export function boundaryExposure(ex: External | null) {
   };
 }
 
+/** Crossings, not trips. Suppress rounding noise at the table's one decimal
+ * place. There is no acceptable error threshold for a study here. */
+export function throughShortfall(p: ThroughPairing | null) {
+  if (!p) return null;
+  const gap = p.target_ends - p.paired_ends;
+  return gap >= 0.05 ? gap : null;
+}
+
 /** A county's shares of the two recorded cross-boundary flows. Never divide
  * by internal jobs or assume that an absent workplace file reports zero. */
 export function countyJobs(ex: External | null) {
@@ -78,7 +86,7 @@ export function countyJobs(ex: External | null) {
   };
 }
 
-export const NO_THROUGH_NOTE = "The model includes traffic at the boundary but estimates no trips passing through the region. Check road classes and through targets in results/external_stations.csv. Only freeways and principal arterials can form through pairs. A zero estimate does not establish that no vehicles pass through.";
+export const NO_THROUGH_NOTE = "The model includes traffic at the boundary but estimates no trips passing through the region. Check road classes and through targets in results/external_stations.csv. Only freeways, expressways and principal arterials can form through pairs. A zero estimate does not establish that no vehicles pass through.";
 
 export function fitLine(fit: StageFit): string {
   return `${fit.within} within tolerance, ${fit.outside} outside, ${fit.unavailable} unavailable`;

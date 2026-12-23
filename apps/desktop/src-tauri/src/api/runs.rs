@@ -19,7 +19,10 @@
 //! The results screen reads the run folder's own files and changes no
 //! number: `summary.json`, `notices.json`, `provenance.json`, `run.json`,
 //! `timings.json`, `reality_check.json` when the run has one,
-//! `results/zone_summary.csv`, and the GeoJSON files the maps draw.
+//! `results/zone_summary.csv`, `results/external_stations.csv` when available,
+//! and the GeoJSON files the maps draw.
+
+mod stations;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -1533,6 +1536,7 @@ impl AppState {
             "model_status": model_status,
             "options": options_used(&run),
             "integrity": integrity,
+            "through_pairing": stations::pairing(&dir, &integrity, &summary),
             "run": run,
             "finished_utc": finished,
             "summary": summary,

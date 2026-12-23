@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { boundaryExposure, countyJobs, fitNotes, fitLine, pairSelection, zeroMismatch } from "../src/evidence.ts";
+import { boundaryExposure, countyJobs, fitNotes, fitLine, pairSelection, throughShortfall, zeroMismatch } from "../src/evidence.ts";
 import { missingTerms } from "../src/dom.ts";
+import { filterCounties } from "../src/map-labels.ts";
 
 test("a publisher credit alone cannot resolve missing data terms", () => {
   const files = [
@@ -24,6 +25,32 @@ const flows = {
     earlier_states: [{ usps: "OR", year: 2021, jobs_from_region: 4 }, { usps: "KY", year: 2019, jobs_from_region: 0 }] },
   unrouted_vehicle_trips: 2.8,
 };
+
+test("a shortfall in through crossings can remain even when some trips pass through", () => {
+  const onePair = { target_ends: 121, paired_ends: 21 };
+  assert.equal(throughShortfall(onePair), 100);
+  assert.equal(throughShortfall({ ...onePair, paired_ends: 0 }), 121);
+  assert.equal(throughShortfall({ ...onePair, paired_ends: 120.99999999999999 }), null);
+  assert.equal(throughShortfall({ target_ends: 0, paired_ends: 0 }), null);
+  assert.equal(throughShortfall(null), null);
+});
+
+test("two letters search the state only, while county names and codes remain searchable", () => {
+  const counties = [
+    { name: "Caledonia County, VT", geoid: "50005" },
+    { name: "Los Angeles County, CA", geoid: "06037" },
+    { name: "Doña Ana County, NM", geoid: "35013" },
+    { name: null, geoid: "09001" },
+  ];
+  const codes = query => filterCounties(counties, query).map(c => c.geoid);
+  assert.deepEqual(codes(" ca "), ["06037"]);
+  assert.deepEqual(codes("VT"), ["50005"]);
+  assert.deepEqual(codes("OR"), []);
+  assert.deepEqual(codes("Caled"), ["50005"]);
+  assert.deepEqual(codes("Dona Ana"), ["35013"]);
+  assert.deepEqual(codes("09001"), ["09001"]);
+  assert.deepEqual(codes(""), counties.map(c => c.geoid));
+});
 
 test("outside counties use directional totals and preserve a missing workplace file", () => {
   const rows = [

@@ -10,7 +10,7 @@ import { ROAD_PERIODS, roadRatio, routeLabel } from "./map-labels";
 import { renderLedger, type Ledger } from "./ledger";
 import { renderCheckPanel, type InspectRoad } from "./results-check";
 import { renderCountsPanel } from "./results-counts";
-import { boundaryExposure, fitLine } from "./evidence";
+import { boundaryExposure, fitLine, throughShortfall } from "./evidence";
 import { comparisonPanel } from "./results-compare";
 import { pairsPanel } from "./results-pairs";
 import { mapsPanelShown, releaseMapsPanel, renderMapsPanel, showCountMap, showRouteExample } from "./results-maps";
@@ -141,6 +141,7 @@ function renderOverview(panel: HTMLElement, r: RunResults): void {
   const c = s.convergence;
   const settled = convergenceMessage(c);
   const fit = s.constant_adjustment?.fit?.final_loop;
+  const unpaired = throughShortfall(r.through_pairing);
   const diagnostics = el("button", { text: "Review targets and boundary flows", attrs: { type: "button" } });
   diagnostics.addEventListener("click", () => activate("check", true));
   const local = el("button", { text: "Compare local road counts", attrs: { type: "button" } });
@@ -180,8 +181,9 @@ function renderOverview(panel: HTMLElement, r: RunResults): void {
   fill(
     panel,
     heading("One modeled weekday"),
-    el("p", { class: verifiedConvergence(c) ? "status good" : "notice", text: settled }),
+    el("p", { class: verifiedConvergence(c) ? "hint" : "notice", text: settled }),
     fit ? el("p", {}, el("strong", { text: "Adjustment after feedback. " }), fitLine(fit) + ". These targets guided adjustment. Use separate observations to evaluate accuracy.") : null,
+    unpaired === null ? null : el("p", { class: "notice", text: `The model could not pair ${fixed(unpaired, 1)} of the daily crossings it initially allocated to through traffic. Review the station table in Reality check before interpreting local travel.` }),
     el("div", { class: "actions" }, diagnostics, r.integrity.verified ? local : null),
     r.integrity.verified ? comparisonPanel(r) : null,
     r.integrity.verified ? pairsPanel(r) : null,

@@ -6,9 +6,9 @@
 // result: there is no pass or fail mark, color, or wording, and a guideline
 // is printed as its source words it.
 
-import { boundaryExposure, countyJobs, fitLine, fitNotes, NO_THROUGH_NOTE, SOURCE_ROLE } from "./evidence";
+import { boundaryExposure, countyJobs, fitLine, fitNotes, NO_THROUGH_NOTE, SOURCE_ROLE, throughShortfall } from "./evidence";
 import { convergenceMessage, verifiedConvergence } from "./diagnostics";
-import { roadSearchKey } from "./map-labels";
+import { filterCounties, roadSearchKey } from "./map-labels";
 import type { CheckCell, CheckTable, Comparison, Guideline, RunResults, RunSummary } from "./api";
 import { count, el, fixed, headRow, plural, scrollTable } from "./dom";
 
@@ -281,7 +281,7 @@ function outsideCountyTable(s: RunSummary): HTMLElement | null {
     text: c.outside_counties ? "The county breakdown could not be reconciled with the job totals. Check the saved study."
       : "This study has no breakdown by outside county." });
   if (!data.rows.length) return el("p", { class: "hint", text: "The available job files record no jobs across this boundary." });
-  const search = el("input", { attrs: { id: "outside-county-search", type: "search", autocomplete: "off" } });
+  const search = el("input", { attrs: { id: "outside-county-search", type: "search", autocomplete: "off", "aria-describedby": "outside-county-help" } });
   const status = el("p", { class: "hint", attrs: { role: "status" } });
   const results = el("div");
   const more = el("button", { attrs: { type: "button" } });
@@ -292,7 +292,9 @@ function outsideCountyTable(s: RunSummary): HTMLElement | null {
     el("p", { text: "Use these counties to test a wider study area. Check connecting roads, transit and destinations first. A job record does not tell you how often someone travels or which road they use." }),
     el("p", { class: "hint", text: `Each share uses only jobs across the boundary. Residents hold ${count(data.out)} recorded jobs elsewhere. People who live elsewhere hold ${count(data.incoming)} local jobs. The largest combined job counts appear first. Counties with a missing direction appear last.` }),
     el("p", { class: "hint", text: `Census LODES primary jobs, ${data.year} unless marked. ${data.namesYear ? "County names from the " + data.namesYear + " Census Gazetteer." : "County names unavailable."} The five digits identify the county. Historical codes may have no current name.` }),
-    el("div", { class: "field" }, el("label", { attrs: { for: search.id }, text: "Find a county by name, state abbreviation or code" }), search),
+    el("div", { class: "field" },
+      el("label", { attrs: { for: search.id }, text: "Find a county by name, state or code" }),
+      el("span", { class: "hint", attrs: { id: "outside-county-help" }, text: "Two letters search only the state abbreviation. Use the code for counties without names." }), search),
     status, results, more,
   );
   const cell = (n: number | null, year?: number | null) => el("td", { class: "num" },
@@ -301,12 +303,10 @@ function outsideCountyTable(s: RunSummary): HTMLElement | null {
   const share = (ratio: number | null) => el("td", { class: "num", text: ratio === null ? "Unavailable"
     : ratio > 0 && ratio < 0.0005 ? "<0.1%" : `${fixed(100 * ratio, 1)}%` });
   const rows = data.rows;
-  const keys = rows.map(r => roadSearchKey(`${r.name ?? ""} ${r.geoid}`));
   const page = 10;
   let limit = page;
   function render() {
-    const needle = roadSearchKey(search.value);
-    const matches = rows.filter((_, i) => !needle || keys[i].includes(needle));
+    const matches = filterCounties(rows, search.value);
     const shown = matches.slice(0, limit);
     const table = el("table", {}, el("caption", { text: caption }),
       headRow(["Outside county", "#Our residents’ jobs there", "#Share of outbound jobs", "#Their residents’ jobs here", "#Share of inbound jobs"]),
@@ -314,7 +314,7 @@ function outsideCountyTable(s: RunSummary): HTMLElement | null {
         el("th", { attrs: { scope: "row" } }, r.name ?? "Name unavailable", el("small", { class: "block", text: r.geoid })),
         cell(r.resident_jobs_there, r.workplace_year), share(r.outShare),
         cell(r.local_jobs_held_by_their_residents), share(r.inShare)))));
-    status.textContent = shown.length ? `Showing ${count(shown.length)} of ${plural(matches.length, "county", "counties")}${needle ? " matching your search" : ""}.`
+    status.textContent = shown.length ? `Showing ${count(shown.length)} of ${plural(matches.length, "county", "counties")}${search.value.trim() ? " matching your search" : ""}.`
       : "No matching counties. Try a shorter name or the five-digit county code.";
     results.replaceChildren(...(shown.length ? [scrollTable(table, caption)] : []));
     more.hidden = matches.length <= limit;
@@ -323,16 +323,47 @@ function outsideCountyTable(s: RunSummary): HTMLElement | null {
   search.addEventListener("input", () => { limit = page; render(); });
   more.addEventListener("click", () => {
     const next = limit;
+    const left = results.querySelector(".table-scroll")?.scrollLeft ?? 0;
     limit += ROWS_SHOWN;
     render();
     const row = results.querySelectorAll<HTMLTableRowElement>("tbody tr").item(next);
-    if (row) { row.tabIndex = -1; row.focus(); }
+    if (row) {
+      row.tabIndex = -1;
+      row.focus({ preventScroll: true });
+      row.scrollIntoView({ block: "center", inline: "nearest" });
+      results.querySelector(".table-scroll")?.scrollTo({ left });
+    }
   });
   render();
   return details;
 }
 
-function boundaryReview(s: RunSummary): HTMLElement {
+function stationTable(pairing: RunResults["through_pairing"]): HTMLElement {
+  if (!pairing) return el("p", { class: "notice",
+    text: "The model’s targets for through traffic could not be checked. Review the study inventory and results/external_stations.csv." });
+  const caption = "Daily crossings by boundary station";
+  const number = (v: number) => el("td", { class: "num", text: fixed(v, 1) });
+  const table = el("table", {},
+    el("caption", { text: caption }),
+    headRow(["Station", "Road class", "#All traffic input", "#Through target", "#Paired", "#Unpaired"]),
+    el("tbody", {}, ...pairing.stations.map(r => el("tr", {},
+      el("th", { attrs: { scope: "row" } }, r.road || "Unnamed road",
+        el("small", { class: "block", text: [r.side, `Station ${r.id}`].filter(Boolean).join(" · ") })),
+      el("td", { text: r.class }), number(r.daily_volume), number(r.target), number(r.paired),
+      number(Math.max(0, r.target - r.paired))))));
+  const gap = throughShortfall(pairing);
+  return el("div", {},
+    gap === null ? null : el("p", { class: "notice",
+      text: `The model paired ${fixed(pairing.paired_ends, 1)} of ${fixed(pairing.target_ends, 1)} assumed daily through crossings. The remaining ${fixed(gap, 1)} stayed available for other traffic. Check the station pairs before interpreting local travel.` }),
+    el("details", { class: "through-stations" },
+      el("summary", { text: "How the model paired through traffic" }),
+      el("p", { text: "A through trip needs an entry and an exit. The model sets a target at each station using assumptions about the road and region. A high target at one gate can exceed what eligible partners can accommodate. Check road classes, travel directions and competing routes." }),
+      el("p", { class: "hint", text: "Each paired trip appears twice, once at each station. The first column of numbers includes all traffic used to estimate demand. The other columns describe through traffic only. These targets are model assumptions. Actual vehicle paths require separate evidence." }),
+      scrollTable(table, caption),
+      el("p", { class: "hint", text: "Source · results/external_stations.csv. The largest unpaired totals appear first. See volume_source in the file for individual counts and estimates." })));
+}
+
+function boundaryReview(s: RunSummary, pairing: RunResults["through_pairing"]): HTMLElement {
   const b = boundaryExposure(s.external_and_trucks);
   const trips = (value: number | null) => value === null ? "unavailable"
     : value > 0 && value < 0.05 ? "under 0.1" : fixed(value, 1);
@@ -361,6 +392,7 @@ function boundaryReview(s: RunSummary): HTMLElement {
     el("p", { text: "The model first assigns residents to workplaces inside the region. It replaces a share of that travel when loading the network. A countywide commute share can match even if individual routes, neighborhood destinations or boundary flows differ." }),
     b.noThrough ? el("p", { class: "notice", text: NO_THROUGH_NOTE }) : null,
     outsideCountyTable(s),
+    s.external_and_trucks?.stations ? stationTable(pairing) : null,
     s.external_and_trucks ? el("details", {},
       el("summary", { text: "Boundary trip estimates and count inputs" }),
       el("p", { text: (b.stationVolume === null ? "The total input volume at boundary stations is unavailable." : `Counts and estimates used to size boundary demand total ${trips(b.stationVolume)} daily crossings.`) + " A through trip uses a station at each end. The totals below count each modeled trip once." }),
@@ -384,7 +416,7 @@ export function renderCheckPanel(panel: HTMLElement, r: RunResults, inspect: Ins
     el("p", { class: verifiedConvergence(convergence) ? "hint" : "notice", text: convergenceMessage(convergence) }),
   ];
   if (adjusted) parts.push(el("h3", { text: "Adjustment to local data" }), ...adjustmentTables(adjusted));
-  parts.push(boundaryReview(r.summary));
+  parts.push(boundaryReview(r.summary, r.through_pairing));
   if (!check.computed) {
     parts.push(
       el("p", {

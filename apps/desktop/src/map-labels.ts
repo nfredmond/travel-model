@@ -171,6 +171,17 @@ export function roadSearchKey(text: string): string {
     .replace(/[.\s\p{Dash_Punctuation}]/gu, "");
 }
 
+/** Two letters refer to the state suffix in a Gazetteer label. A retired
+ * county may have only a code. Keep its leading zeros. */
+export function filterCounties<T extends { name: string | null; geoid: string }>(rows: T[], query: string): T[] {
+  const state = query.trim().toUpperCase();
+  if (/^[A-Z]{2}$/.test(state)) return rows.filter(r => r.name?.endsWith(`, ${state}`));
+  const key = (s: string) => s.normalize("NFKD").toLowerCase().replace(/[\p{M}\p{P}\s]/gu, "");
+  const needle = key(query);
+  if (!needle) return rows;
+  return rows.filter(r => r.geoid.includes(needle) || key(r.name ?? "").includes(needle));
+}
+
 /** Thin road labels by route in geographic cells before any screen work.
  * Each label stays on a real line segment of the selected link. */
 export function roads(data: GeoJSON): Label[] {

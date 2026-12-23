@@ -1311,12 +1311,42 @@ canvas.swatch {
 .evidence-strip span { font-weight: 600; }
 .evidence-strip small { font-size: 0.87rem; color: var(--muted); }
 .evidence-strip strong { color: var(--accent); font-size: clamp(1.25rem, 1.9vw, 1.7rem); }
-.outside-counties .table-scroll { max-height: 55vh; }
-.outside-counties table { min-width: 38rem; }
-.outside-counties th:first-child { min-width: 10rem; }
-.outside-counties tbody small { font-weight: 400; color: var(--muted); }
+/* Keep county and gate names beside their values when both axes scroll. */
+.boundary-review .table-scroll { max-height: clamp(15rem, 55vh, 38rem); }
+.boundary-review table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.94rem;
+}
+.through-stations table { min-width: 43rem; }
+.outside-counties table { min-width: 40rem; }
+.boundary-review :is(th, td) { border-width: 0 1px 1px 0; }
+.boundary-review th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: clamp(6.5rem, 32vw, 12rem);
+  overflow-wrap: anywhere;
+  border-left-width: 1px;
+  border-right-color: var(--button-border);
+}
+.boundary-review tbody th { background: var(--bg); }
+.boundary-review tbody tr:nth-child(even) th { background: var(--stripe); }
+.boundary-review tbody tr:hover th { background: var(--wash); }
+.boundary-review thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--wash);
+  border-top-width: 1px;
+  line-height: 1.35;
+}
+.boundary-review thead th:first-child { z-index: 3; }
+.boundary-review tbody small { font-weight: 400; color: var(--muted); }
 .outside-counties .field { max-width: 29rem; }
-.outside-counties tbody tr:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+.outside-counties tbody tr:focus > * { border-block: 2px solid var(--accent); }
 .fit-summary strong { color: var(--accent); }
 .fit-outside td:last-child, .fit-unavailable td:last-child { background: var(--notice-bg); }
 .fit-outside td:last-child strong { color: var(--notice-border); }
