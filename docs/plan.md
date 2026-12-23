@@ -1,6 +1,10 @@
 # Travel model app design and acceptance criteria
 
-This document preserves the design proposed November 14, 2026, including its original scope, research and numerical criteria. Later dated additions identify new acceptance criteria. For the current implementation, see the [decision log](decisions.md), [coverage notes](research-notes.md), [comparison ledger](parity-ledger.md) and [verification summary](handoff.md).
+## Development update, December 23, 2026
+
+The [roadmap](roadmap.md) sets the order of work after the first Windows preview. Review the [capability matrix](capabilities.md) before treating a library method as a regional feature. The [0.2.0 development milestone](milestone.md) protects original study records, separates target fit from evaluation and tests local weekday evidence before project editing. The numerical requirements below remain in force.
+
+This document preserves the design proposed November 14, 2026, including its original scope, research and numerical criteria. Later dated additions identify new acceptance criteria. See the [decision log](decisions.md), [coverage notes](research-notes.md), [comparison ledger](parity-ledger.md) and [original Windows preview checks](handoff.md).
 
 ## Implementation update, December 12, 2026
 

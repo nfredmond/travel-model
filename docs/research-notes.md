@@ -1,5 +1,7 @@
 # Research notes: source facts the ports depend on
 
+The [December 2026 methods review](methods-review.md) covers the evidence for the development milestone, updated upstream releases, data quality, calibration, forecast testing and professional workflows. The version-specific port record below stays tied to the original sources.
+
 The initial source review on November 14, 2026 used [ActivitySim 1.6.0](https://github.com/ActivitySim/activitysim/tree/8ca6741c83e44e70fbfe718cb91066dece989805) and [AequilibraE 1.7.2](https://github.com/AequilibraE/aequilibrae/tree/2fe3537715f9e5ae191112a98915cec620c707a5). Paths are relative to each package folder. "Inferred" marks a conclusion drawn from other source material. The original notes support [the acceptance plan](plan.md). The [coverage section](#coverage-and-limits-december-12-2026) describes the later work.
 
 ## ActivitySim
