@@ -6,7 +6,7 @@
 // result: there is no pass or fail mark, color, or wording, and a guideline
 // is printed as its source words it.
 
-import { boundaryExposure, fitLine, fitNotes, NO_THROUGH_NOTE, SOURCE_ROLE } from "./evidence";
+import { boundaryExposure, countyJobs, fitLine, fitNotes, NO_THROUGH_NOTE, SOURCE_ROLE } from "./evidence";
 import { convergenceMessage, verifiedConvergence } from "./diagnostics";
 import { roadSearchKey } from "./map-labels";
 import type { CheckCell, CheckTable, Comparison, Guideline, RunResults, RunSummary } from "./api";
@@ -273,6 +273,65 @@ function adjustmentTables(adj: NonNullable<RunSummary["constant_adjustment"]>): 
   return parts;
 }
 
+function outsideCountyTable(s: RunSummary): HTMLElement | null {
+  const c = s.external_and_trucks?.commuting;
+  if (!c?.basis?.outbound_read) return null;
+  const data = countyJobs(s.external_and_trucks);
+  if (!data) return el("p", { class: c.outside_counties ? "notice" : "hint",
+    text: c.outside_counties ? "The county breakdown could not be reconciled with the job totals. Check the saved study."
+      : "This study has no breakdown by outside county." });
+  if (!data.rows.length) return el("p", { class: "hint", text: "The available job files record no jobs across this boundary." });
+  const search = el("input", { attrs: { id: "outside-county-search", type: "search", autocomplete: "off" } });
+  const status = el("p", { class: "hint", attrs: { role: "status" } });
+  const results = el("div");
+  const more = el("button", { attrs: { type: "button" } });
+  const caption = "Primary jobs across the study boundary";
+  const headline = "Where residents work and local workers live";
+  const details = el("details", { class: "outside-counties" },
+    el("summary", { text: headline }),
+    el("p", { text: "Use these counties to test a wider study area. Check connecting roads, transit and destinations first. A job record does not tell you how often someone travels or which road they use." }),
+    el("p", { class: "hint", text: `Each share uses only jobs across the boundary. Residents hold ${count(data.out)} recorded jobs elsewhere. People who live elsewhere hold ${count(data.incoming)} local jobs. The largest combined job counts appear first. Counties with a missing direction appear last.` }),
+    el("p", { class: "hint", text: `Census LODES primary jobs, ${data.year} unless marked. ${data.namesYear ? "County names from the " + data.namesYear + " Census Gazetteer." : "County names unavailable."} The five digits identify the county. Historical codes may have no current name.` }),
+    el("div", { class: "field" }, el("label", { attrs: { for: search.id }, text: "Find a county by name, state abbreviation or code" }), search),
+    status, results, more,
+  );
+  const cell = (n: number | null, year?: number | null) => el("td", { class: "num" },
+    n === null ? "Unavailable" : count(n),
+    year && year !== data.year ? el("small", { class: "block", text: `From ${year}` }) : null);
+  const share = (ratio: number | null) => el("td", { class: "num", text: ratio === null ? "Unavailable"
+    : ratio > 0 && ratio < 0.0005 ? "<0.1%" : `${fixed(100 * ratio, 1)}%` });
+  const rows = data.rows;
+  const keys = rows.map(r => roadSearchKey(`${r.name ?? ""} ${r.geoid}`));
+  const page = 10;
+  let limit = page;
+  function render() {
+    const needle = roadSearchKey(search.value);
+    const matches = rows.filter((_, i) => !needle || keys[i].includes(needle));
+    const shown = matches.slice(0, limit);
+    const table = el("table", {}, el("caption", { text: caption }),
+      headRow(["Outside county", "#Our residents’ jobs there", "#Share of outbound jobs", "#Their residents’ jobs here", "#Share of inbound jobs"]),
+      el("tbody", {}, ...shown.map(r => el("tr", {},
+        el("th", { attrs: { scope: "row" } }, r.name ?? "Name unavailable", el("small", { class: "block", text: r.geoid })),
+        cell(r.resident_jobs_there, r.workplace_year), share(r.outShare),
+        cell(r.local_jobs_held_by_their_residents), share(r.inShare)))));
+    status.textContent = shown.length ? `Showing ${count(shown.length)} of ${plural(matches.length, "county", "counties")}${needle ? " matching your search" : ""}.`
+      : "No matching counties. Try a shorter name or the five-digit county code.";
+    results.replaceChildren(...(shown.length ? [scrollTable(table, caption)] : []));
+    more.hidden = matches.length <= limit;
+    more.textContent = `Show ${plural(Math.min(ROWS_SHOWN, Math.max(0, matches.length - limit)), "more county", "more counties")}`;
+  }
+  search.addEventListener("input", () => { limit = page; render(); });
+  more.addEventListener("click", () => {
+    const next = limit;
+    limit += ROWS_SHOWN;
+    render();
+    const row = results.querySelectorAll<HTMLTableRowElement>("tbody tr").item(next);
+    if (row) { row.tabIndex = -1; row.focus(); }
+  });
+  render();
+  return details;
+}
+
 function boundaryReview(s: RunSummary): HTMLElement {
   const b = boundaryExposure(s.external_and_trucks);
   const trips = (value: number | null) => value === null ? "unavailable"
@@ -284,7 +343,7 @@ function boundaryReview(s: RunSummary): HTMLElement {
   );
   const limits: string[] = [];
   if (!b.loadedOutbound) limits.push("Out-of-state job coverage is missing. The outbound share is unavailable.");
-  if (b.missing.length) limits.push(`No flows available for ${b.missing.join(", ")}.`);
+  if (b.missing.length) limits.push(`Workplace files are missing for ${b.missing.join(", ")}. Local employers’ jobs still count when their workers live in those places.`);
   if (b.older.length) limits.push(`Earlier outbound files contribute jobs from ${b.older.map(x => `${x.usps} (${x.year})`).join(", ")}.`);
   if (b.unzoned) limits.push(`${count(b.unzoned)} jobs could not be placed in a zone.`);
   if (b.unrouted) limits.push(`An estimated ${fixed(b.unrouted, 1)} daily vehicle trips could not be routed through boundary stations.`);
@@ -301,6 +360,7 @@ function boundaryReview(s: RunSummary): HTMLElement {
     limits.length ? el("p", { class: "notice", text: limits.join(" ") }) : null,
     el("p", { text: "The model first assigns residents to workplaces inside the region. It replaces a share of that travel when loading the network. A countywide commute share can match even if individual routes, neighborhood destinations or boundary flows differ." }),
     b.noThrough ? el("p", { class: "notice", text: NO_THROUGH_NOTE }) : null,
+    outsideCountyTable(s),
     s.external_and_trucks ? el("details", {},
       el("summary", { text: "Boundary trip estimates and count inputs" }),
       el("p", { text: (b.stationVolume === null ? "The total input volume at boundary stations is unavailable." : `Counts and estimates used to size boundary demand total ${trips(b.stationVolume)} daily crossings.`) + " A through trip uses a station at each end. The totals below count each modeled trip once." }),

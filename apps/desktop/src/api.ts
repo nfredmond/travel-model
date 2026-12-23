@@ -685,6 +685,16 @@ export interface RunSummary {
       resident_jobs_inside: number;
       resident_jobs_outside: number;
       jobs_held_by_nonresidents: number;
+      outside_counties?: {
+        gazetteer_year: number | null;
+        rows: {
+          geoid: string;
+          name: string | null;
+          resident_jobs_there: number | null;
+          workplace_year: number | null;
+          local_jobs_held_by_their_residents: number;
+        }[];
+      } | null;
       jobs_without_zone: number;
       estimated_residents_working_outside: number;
       unrouted_residents: number;

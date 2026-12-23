@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { boundaryExposure, fitNotes, fitLine, pairSelection, zeroMismatch } from "../src/evidence.ts";
+import { boundaryExposure, countyJobs, fitNotes, fitLine, pairSelection, zeroMismatch } from "../src/evidence.ts";
 import { missingTerms } from "../src/dom.ts";
 
 test("a publisher credit alone cannot resolve missing data terms", () => {
@@ -24,6 +24,30 @@ const flows = {
     earlier_states: [{ usps: "OR", year: 2021, jobs_from_region: 4 }, { usps: "KY", year: 2019, jobs_from_region: 0 }] },
   unrouted_vehicle_trips: 2.8,
 };
+
+test("outside counties use directional totals and preserve a missing workplace file", () => {
+  const rows = [
+    { geoid: "06001", name: null, resident_jobs_there: 36, workplace_year: 2024, local_jobs_held_by_their_residents: 8 },
+    { geoid: "41001", name: "Baker County, OR", resident_jobs_there: 4, workplace_year: 2021, local_jobs_held_by_their_residents: 0 },
+    { geoid: "32001", name: null, resident_jobs_there: null, workplace_year: null, local_jobs_held_by_their_residents: 12 },
+  ];
+  const source = { ...flows, basis: { ...flows.basis, job_type: "JT01" }, outside_counties: { gazetteer_year: 2026, rows } };
+  const result = countyJobs({ commuting: source });
+  assert.deepEqual(result.rows.map(r => [r.geoid, r.workplace_year, r.outShare, r.inShare]),
+    [["06001", 2024, 0.9, 0.4], ["41001", 2021, 0.1, 0], ["32001", null, null, 0.6]]);
+  assert.equal(result.namesYear, 2026);
+  assert.equal(result.year, 2024);
+  assert.equal(countyJobs({ commuting: flows }), null);
+  for (const changed of [{ resident_jobs_outside: 36 }, { jobs_held_by_nonresidents: 0 },
+    { basis: { ...source.basis, outbound_read: false } }, { basis: { ...source.basis, job_type: "JT00" } },
+    { outside_counties: { rows: [rows[0], rows[1], { ...rows[2], geoid: rows[0].geoid }] } }]) {
+    assert.equal(countyJobs({ commuting: { ...source, ...changed } }), null);
+  }
+  const noOut = countyJobs({ commuting: { ...source, resident_jobs_outside: 0, jobs_held_by_nonresidents: 12,
+    outside_counties: { rows: [rows[2]] } } });
+  assert.equal(noOut.rows[0].outShare, null);
+  assert.equal(noOut.rows[0].inShare, 1);
+});
 
 test("a road with positive counts and no assigned vehicles stays distinct from missing or rounded values", () => {
   assert.equal(zeroMismatch({ modeled: 0, weekday_vehicles: 112 }), "no-flow");

@@ -47,6 +47,37 @@ export function boundaryExposure(ex: External | null) {
   };
 }
 
+/** A county's shares of the two recorded cross-boundary flows. Never divide
+ * by internal jobs or assume that an absent workplace file reports zero. */
+export function countyJobs(ex: External | null) {
+  const c = ex?.commuting;
+  const list = c?.outside_counties;
+  if (!Array.isArray(list?.rows) || !c?.basis?.outbound_read || c.basis.job_type !== "JT01") return null;
+  const out = c.resident_jobs_outside;
+  const incoming = c.jobs_held_by_nonresidents;
+  if (!known(out) || !known(incoming)) return null;
+  const ids = new Set<string>();
+  let sumOut = 0, sumIn = 0;
+  for (const r of list.rows) {
+    if (ids.has(r.geoid) || !/^\d{5}$/.test(r.geoid)) return null;
+    ids.add(r.geoid);
+    if (!known(r.local_jobs_held_by_their_residents)) return null;
+    if (r.resident_jobs_there !== null) {
+      if (!known(r.resident_jobs_there) || !known(r.workplace_year)) return null;
+      sumOut += r.resident_jobs_there;
+    } else if (r.workplace_year !== null) return null;
+    sumIn += r.local_jobs_held_by_their_residents;
+  }
+  if (sumOut !== out || sumIn !== incoming) return null;
+  return { out, incoming, year: c.basis.study_year, namesYear: list.gazetteer_year,
+    rows: list.rows.map(r => ({
+      ...r,
+      outShare: r.resident_jobs_there === null || !out ? null : r.resident_jobs_there / out,
+      inShare: !incoming ? null : r.local_jobs_held_by_their_residents / incoming,
+    })),
+  };
+}
+
 export const NO_THROUGH_NOTE = "The model includes traffic at the boundary but estimates no trips passing through the region. Check road classes and through targets in results/external_stations.csv. Only freeways and principal arterials can form through pairs. A zero estimate does not establish that no vehicles pass through.";
 
 export function fitLine(fit: StageFit): string {
