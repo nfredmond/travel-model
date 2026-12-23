@@ -18,7 +18,8 @@ USAGE
   travel-model verify --run FOLDER  (read-only file and results signature check)
   travel-model counts --template
   travel-model counts --file COUNTS.csv --plan
-  travel-model counts --file COUNTS.csv --run FOLDER --expect CSV_SHA256
+  travel-model counts --file COUNTS.csv --run FOLDER --expect CSV_SHA256 [--geojson ROLE]
+  travel-model pairs --run FOLDER --run FOLDER [--run FOLDER ...]
   travel-model plan --county FIPS [--county FIPS ...] [--cache FOLDER] [--offline] [--json]
   travel-model counties TEXT [--cache FOLDER] [--offline]
   travel-model stages
@@ -147,6 +148,15 @@ LOCAL WEEKDAY COUNTS
   --plan checks dates, roles and duplicate coverage before reading a study.
   Pass that plan's csv_sha256 as --expect to compare. Both commands print
   JSON to standard output and leave the study and public cache unchanged.
+  --geojson ROLE       export matched calibration or holdout links in WGS 84
+                       instead of the full report. Use one role at a time.
+
+PAIRED ADJUSTMENT REVIEW
+  Repeat --run for every finished folder. Include at least two seeds and
+  exactly one borrowed and one adjusted run per seed. The engine checks
+  settings, source records, input files and count coverage. It prints
+  a JSON report of adjusted minus borrowed changes and seed variability.
+  These are descriptive comparisons. They do not validate a forecast.
 
 EXIT CODES
   0 finished; 1 nothing found or internal error; 2 bad request or folder in use;
@@ -296,6 +306,7 @@ fn main() -> ExitCode {
         "plan" => cmd_plan(a),
         "check" => cmd_check(a),
         "counts" => cmd_counts(a),
+        "pairs" => cmd_pairs(a),
         "verify" => cmd_verify(a),
         "run" => cmd_run(a),
         other => usage_error(&format!("unknown command {other}")),
@@ -685,6 +696,31 @@ fn cmd_verify(mut a: Args) -> ExitCode {
     }
 }
 
+fn cmd_pairs(mut a: Args) -> ExitCode {
+    let paths = match a.values("--run") {
+        Ok(paths) => paths.into_iter().map(PathBuf::from).collect::<Vec<_>>(),
+        Err(e) => return usage_error(&e),
+    };
+    if let Err(e) = a.done() {
+        return usage_error(&e);
+    }
+    match tm_run::replicates::compare(&paths, None) {
+        Ok(report) => {
+            let mut out = std::io::stdout().lock();
+            if serde_json::to_writer_pretty(&mut out, &report).is_err() || writeln!(out).is_err() {
+                eprintln!("Could not write the paired comparison.");
+                ExitCode::from(6)
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Err(e) => {
+            eprintln!("Could not compare the pairs. {e}");
+            ExitCode::from(e.exit_code() as u8)
+        }
+    }
+}
+
 fn cmd_counts(mut a: Args) -> ExitCode {
     use tm_run::counts;
     if a.flag("--template") {
@@ -707,7 +743,13 @@ fn cmd_counts(mut a: Args) -> ExitCode {
             let expected = a
                 .value("--expect")?
                 .ok_or("pass the csv_sha256 from --plan with --expect")?;
-            Some((PathBuf::from(run), expected))
+            let role = match a.value("--geojson")?.as_deref() {
+                None => None,
+                Some("calibration") => Some(counts::Role::Calibration),
+                Some("holdout") => Some(counts::Role::Holdout),
+                _ => return Err("use --geojson calibration or --geojson holdout".into()),
+            };
+            Some((PathBuf::from(run), expected, role))
         };
         a.done()?;
         Ok((PathBuf::from(file), compare))
@@ -718,8 +760,15 @@ fn cmd_counts(mut a: Args) -> ExitCode {
     };
     let result = counts::read_file(&file).and_then(|input| match compare {
         None => counts::prepare(&input).map(|p| serde_json::to_string_pretty(&p)),
-        Some((dir, expected)) => {
-            counts::compare(&dir, &input, &expected, None).map(|r| serde_json::to_string_pretty(&r))
+        Some((dir, expected, role)) => {
+            let report = counts::compare(&dir, &input, &expected, None)?;
+            if let Some(role) = role {
+                Ok(serde_json::to_string(&counts::geojson(
+                    &dir, &report, role,
+                )?))
+            } else {
+                Ok(serde_json::to_string_pretty(&report))
+            }
         }
     });
     match result {

@@ -2,11 +2,13 @@
 //! edits demand, loads counts into assignment, or selects parameters.
 
 mod input;
+mod map;
 mod metrics;
 #[cfg(test)]
 mod tests;
 
 pub use input::{Count, Direction, HEADER, MAX_BYTES, MAX_ROWS, Plan, Role, prepare, read_file};
+pub use map::geojson;
 pub use metrics::{Basis, Screenline, Summary};
 
 use crate::{Result, RunError, context::read_json, outputs::verify_manifest};
@@ -22,6 +24,8 @@ pub struct Report {
     pub results_sha256: String,
     pub original_manifest_sha256: String,
     pub network_sha256: String,
+    pub road_map_sha256: String,
+    pub road_edits_up_to: Option<String>,
     pub model_status: String,
     pub model_build: String,
     pub comparison_build: &'static str,
@@ -54,6 +58,7 @@ pub struct Row {
     pub assignable: Option<bool>,
     pub boundary_station: Option<i64>,
     pub boundary_source: Option<String>,
+    pub shared_boundary_ways: Vec<i64>,
     pub modeled: Option<f64>,
     pub difference: Option<f64>,
     pub percent_difference: Option<f64>,
@@ -127,7 +132,11 @@ fn read_roads(path: &Path, requested: &BTreeSet<i64>) -> Result<BTreeMap<i64, Ro
 
 /// Locally numbered links and nodes can coincide in unrelated runs.
 /// Also require one planner-confirmed physical OSM way for the site.
-fn attach_ways(path: &Path, roads: &mut BTreeMap<i64, Road>) -> Result<()> {
+fn attach_ways(
+    path: &Path,
+    roads: &mut BTreeMap<i64, Road>,
+    crossings: &BTreeMap<i64, (i64, String)>,
+) -> Result<BTreeSet<i64>> {
     #[derive(Deserialize)]
     struct Link {
         link_id: i64,
@@ -136,8 +145,21 @@ fn attach_ways(path: &Path, roads: &mut BTreeMap<i64, Road>) -> Result<()> {
         osm_way_ids: String,
     }
     let mut reader = csv::Reader::from_path(path).map_err(|e| RunError::io(path, e))?;
+    let mut station_ways = BTreeSet::new();
     for link in reader.deserialize::<Link>() {
         let link = link.map_err(|e| RunError::io(path, e))?;
+        let way_ids = || {
+            link.osm_way_ids.split(';').map(|way| {
+                way.trim()
+                    .parse::<i64>()
+                    .map_err(|_| usage("Invalid OSM way ID in the saved network."))
+            })
+        };
+        if crossings.contains_key(&link.link_id) {
+            for id in way_ids() {
+                station_ways.insert(id?);
+            }
+        }
         let Some(road) = roads.get_mut(&link.link_id) else {
             continue;
         };
@@ -147,15 +169,11 @@ fn attach_ways(path: &Path, roads: &mut BTreeMap<i64, Road>) -> Result<()> {
                 link.link_id
             )));
         }
-        for way in link.osm_way_ids.split(';') {
-            road.ways.push(
-                way.trim()
-                    .parse()
-                    .map_err(|_| usage("Invalid OSM way ID in the saved network."))?,
-            );
+        for id in way_ids() {
+            road.ways.push(id?);
         }
     }
-    Ok(())
+    Ok(station_ways)
 }
 
 /// A modeled link can combine several OSM ways. Two sites can name
@@ -181,11 +199,7 @@ fn check_way_roles(rows: &[Count], roads: &BTreeMap<i64, Road>) -> Result<()> {
     Ok(())
 }
 
-fn read_stations(
-    path: &Path,
-    expected: Option<u64>,
-    requested: &BTreeSet<i64>,
-) -> Result<BTreeMap<i64, (i64, String)>> {
+fn read_stations(path: &Path, expected: Option<u64>) -> Result<BTreeMap<i64, (i64, String)>> {
     let mut crossings = BTreeMap::new();
     if !path.try_exists().map_err(|e| RunError::io(path, e))? && expected == Some(0) {
         return Ok(crossings);
@@ -199,11 +213,9 @@ fn read_stations(
             let link = id
                 .parse::<i64>()
                 .map_err(|_| usage("A boundary station has an invalid link ID."))?;
-            if requested.contains(&link) {
-                crossings
-                    .entry(link)
-                    .or_insert((s.station_id, s.volume_source.clone()));
-            }
+            crossings
+                .entry(link)
+                .or_insert_with(|| (s.station_id, s.volume_source.clone()));
         }
     }
     if expected.is_some_and(|n| n != found) {
@@ -218,6 +230,7 @@ fn match_count(
     c: Count,
     roads: &BTreeMap<i64, Road>,
     crossings: &BTreeMap<i64, (i64, String)>,
+    station_ways: &BTreeSet<i64>,
 ) -> Row {
     let road = roads.get(&c.link_id);
     let station = crossings.get(&c.link_id);
@@ -256,6 +269,13 @@ fn match_count(
         assignable: road.and_then(|r| r.assignable),
         boundary_station: station.map(|s| s.0),
         boundary_source: station.map(|s| s.1.clone()),
+        shared_boundary_ways: road
+            .into_iter()
+            .flat_map(|r| r.ways.iter().copied())
+            .filter(|way| station_ways.contains(way))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect(),
         modeled,
         difference,
         percent_difference: difference.filter(|_| obs > 0.0).map(|e| 100.0 * e / obs),
@@ -294,31 +314,31 @@ pub fn compare(
         .ok_or_else(|| usage("Missing model build."))?;
     let requested = plan.rows.iter().map(|c| c.link_id).collect();
     let network = "inputs/network_links.csv";
-    let network_sha256 = manifest["files"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|entry| entry["path"] == network)
-        .and_then(|entry| entry["sha256"].as_str())
-        .ok_or_else(|| usage("This study lacks a verified network_links.csv file."))?;
+    let file_sha = |name: &str| {
+        manifest["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["path"] == name)
+            .and_then(|entry| entry["sha256"].as_str())
+            .ok_or_else(|| usage(format!("This study lacks a verified {name} file.")))
+    };
+    let network_sha256 = file_sha(network)?;
+    let road_map_sha256 = file_sha("results/link_volumes.geojson")?;
     let mut roads = read_roads(&root.join("results/link_volumes.csv"), &requested)?;
-    attach_ways(&root.join(network), &mut roads)?;
-    check_way_roles(&plan.rows, &roads)?;
     let external = &summary["external_and_trucks"];
     let expected = if external.is_null() {
         Some(0)
     } else {
         external["stations"].as_u64()
     };
-    let crossings = read_stations(
-        &root.join("results/external_stations.csv"),
-        expected,
-        &requested,
-    )?;
+    let crossings = read_stations(&root.join("results/external_stations.csv"), expected)?;
+    let station_ways = attach_ways(&root.join(network), &mut roads, &crossings)?;
+    check_way_roles(&plan.rows, &roads)?;
     let rows: Vec<_> = plan
         .rows
         .into_iter()
-        .map(|c| match_count(c, &roads, &crossings))
+        .map(|c| match_count(c, &roads, &crossings, &station_ways))
         .collect();
     let (summaries, screenlines) = metrics::summarize(&rows);
     if original != verify_manifest(root, false)?.2 {
@@ -333,6 +353,10 @@ pub fn compare(
         results_sha256: verified.results_sha256,
         original_manifest_sha256: original,
         network_sha256: network_sha256.into(),
+        road_map_sha256: road_map_sha256.into(),
+        road_edits_up_to: run["data"]["openstreetmap"]["edits_up_to"]
+            .as_str()
+            .map(str::to_owned),
         model_status: run["model_status"]
             .as_str()
             .ok_or_else(|| usage("Missing model status."))?
@@ -357,6 +381,7 @@ pub fn compare(
             "Each record has equal weight. The two directions at a site are related observations. Keep these measures separate from two-way link totals.",
             "If assignable is unknown, this older study cannot distinguish an unused road from a road outside the assignment network. Review zeros before drawing conclusions.",
             "Roles come from the supplied file. This comparison fits no parameters and cannot verify independence. Do not tune on holdouts. Check shared sources, nearby roads, group definitions and prior use.",
+            "A holdout on a boundary station link is excluded. Other links sharing an OpenStreetMap way with a station are flagged for review. Shared geometry alone cannot establish whether the same observation was used.",
             "The model represents a weekday. Some external flows use annual average traffic. Check dates, closures, holidays and seasonality.",
             "Screenlines total the listed movements only. A missing match suppresses both totals. Check geographic completeness and avoid counting the same trip twice.",
             "Review convergence and coverage before interpreting differences. No statistic is a universal pass threshold.",

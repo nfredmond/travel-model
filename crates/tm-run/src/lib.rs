@@ -65,6 +65,7 @@ pub mod notice;
 pub mod options;
 pub mod outputs;
 pub mod regionbuild;
+pub mod replicates;
 pub mod school_escorting;
 pub mod seams;
 pub mod skims;

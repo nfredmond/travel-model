@@ -261,6 +261,89 @@ fn a_combined_network_link_cannot_bridge_observation_roles() {
 }
 
 #[test]
+fn map_separates_roles_reverses_ba_and_refuses_stale_geometry() {
+    let (root, _) = study("gis");
+    let path = root.join("results/link_volumes.geojson");
+    let feature = |id: i64| {
+        json!({
+            "type":"Feature", "properties":{"link_id":id, "a_node":id, "b_node":id+1},
+            "geometry":{"type":"LineString","coordinates":[[-76.5,42.1],[-76.2,42.3]]}
+        })
+    };
+    let mut map = json!({
+        "type":"FeatureCollection", "features":[feature(2),feature(1)],
+        "attribution":"Test roads", "license":"Example terms"
+    });
+    write_json(&path, &map).unwrap();
+    write_manifest_for(&root).unwrap();
+    let unseen = "Z,City,2025-01-14,24,extra,,holdout,99,9,6,7,AB,900";
+    let report = review(&root, &[A, B, C, unseen]);
+    let layer = geojson(&root, &report, Role::Holdout).unwrap();
+    assert_eq!(layer["matched"], 2);
+    assert_eq!(layer["submitted"], 3);
+    let features = layer["features"].as_array().unwrap();
+    assert_eq!(features.len(), 2);
+    assert_eq!(features[0]["properties"]["difference"], 10.);
+    assert_eq!(features[0]["properties"]["sampling_group"], "west");
+    assert!(features[0]["properties"].get("group").is_none());
+    assert_eq!(features[1]["properties"]["difference"], -10.);
+    assert_eq!(
+        features[0]["geometry"]["coordinates"][0],
+        json!([-76.5, 42.1])
+    );
+    assert_eq!(
+        features[1]["geometry"]["coordinates"][0],
+        json!([-76.2, 42.3])
+    );
+    assert!(
+        features
+            .iter()
+            .all(|f| f["properties"]["role"] == "holdout")
+    );
+    let other = geojson(&root, &report, Role::Calibration).unwrap();
+    assert_eq!(other["features"].as_array().unwrap().len(), 1);
+    assert_eq!(other["features"][0]["properties"]["site"], "E");
+    assert_eq!(
+        other["features"][0]["properties"]["shares_boundary_way"],
+        true
+    );
+    map["features"][1]["geometry"]["coordinates"][1] = json!([-77., 42.4]);
+    write_json(&path, &map).unwrap();
+    assert!(
+        geojson(&root, &report, Role::Holdout)
+            .unwrap_err()
+            .to_string()
+            .contains("changed")
+    );
+    map["features"][1]["properties"]["a_node"] = json!(55);
+    write_json(&path, &map).unwrap();
+    write_manifest_for(&root).unwrap();
+    let report = review(&root, &[A]);
+    assert!(
+        geojson(&root, &report, Role::Holdout)
+            .unwrap_err()
+            .to_string()
+            .contains("inconsistent")
+    );
+    assert!(geojson(&root, &report, Role::Calibration).is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn flag_a_link_sharing_a_station_way_without_calling_it_the_station() {
+    let (root, _) = study("shared-station-way");
+    let path = root.join("inputs/network_links.csv");
+    let input = std::fs::read_to_string(&path).unwrap();
+    write_file(&path, input.replace("2,2,3,22", "2,2,3,22;61")).unwrap();
+    write_manifest_for(&root).unwrap();
+    let r = review(&root, &[A]);
+    assert!(r.rows[0].boundary_station.is_none());
+    assert_eq!(r.rows[0].shared_boundary_ways, [61]);
+    assert_eq!(r.matched, 1);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn refuse_changed_studies_and_inconsistent_volumes() {
     let (root, _) = study("changed");
     let input = csv(&[A]);
