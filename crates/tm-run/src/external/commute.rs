@@ -806,6 +806,7 @@ pub(crate) mod tests {
             volume_source: String::new(),
             road_key: None,
             heading: (0.0, 0.0),
+            from_outside_stretch: false,
         }
     }
 

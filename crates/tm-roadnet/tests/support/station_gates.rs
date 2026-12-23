@@ -82,6 +82,7 @@ fn fixture() -> RoadNetwork {
             outer_node,
             inner_node,
             outward: Some(outward),
+            from_outside_stretch: false,
             point: points[(outer_node - 1) as usize],
         },
     )
@@ -737,6 +738,7 @@ fn island_station_keeps_honest_reachability_and_unconstrained_fallback() {
         outer_node: 7,
         point: pos(40.0, 40.5),
         outward: None,
+        from_outside_stretch: false,
     });
     stations.push(StationInput {
         id: 103,

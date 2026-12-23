@@ -54,7 +54,9 @@ The engine, desktop and website have separate checks. Development studies used i
 
 **This version corrects the gateway rule. The 0.1.0 download still has the error.** In 0.1.0, the model could add a false gateway or drop a real one where a road crossed the region's boundary more than once. Every road class that can have a gateway was affected.
 
-The model now follows each road outside the region from the place where it crosses. If the road leads away, the crossing stays a gateway. If the road comes back, it does not. A freeway, expressway or principal arterial that leaves from a stretch outside gets its own gateway there, unless it already has one at the county line. Tests on fictional networks cover 15 groups of cases. Each runs on five road classes with six different numberings of the map data.
+The model now follows each road outside the region from the place where it crosses. If the road leads away, the crossing stays a gateway. If the road comes back, it does not. A freeway, expressway or principal arterial that leaves from a stretch outside gets its own gateway there, unless it already has one at the county line. Tests on fictional networks cover 21 groups of cases, each with several numberings of the map data. Most run on all five road classes that can have a gateway. The rest cover layouts that apply to some classes only.
+
+Three reviewers tested the first version of this rule and found faults that the tests had missed. A bridge inside an outside interchange could become a gateway. A road could keep a gateway because another road straight ahead only looped back. The numbering of the map data could split one freeway into two gateways. Each reported layout is now a test, and the rule passes them all.
 
 **Washington County, Vermont.** Two complete runs used the same files, seed and settings. Only the engine changed. Both converged.
 
@@ -69,9 +71,9 @@ The model now follows each road outside the region from the place where it cross
 
 The old rule reproduces the published -6.6%. That result therefore included the missing gateway. The overall comparison is now closer, and Interstate 89 is too busy. The model estimates commuting and through traffic separately. At the southern gateway the two add up to more than the count. The missing gateway had hidden this.
 
-**Road counts on separate bridges.** The model looked only 60 meters away for the other side of a divided road. Freeways on separate bridges or with wide medians lost their counts, and their gateways used a typical value instead. The search now extends to 300 meters for a road with the same number or name. In Washington County, matched freeway sections rose from 314 to all 331. Assigned volumes did not change. The run warns when counts on a gateway's route differ by half or more within 1,000 meters.
+**Road counts on separate bridges.** The model looked only 60 meters away for the other side of a divided road. Freeways on separate bridges or with wide medians lost their counts, and their gateways used a typical value instead. The search now extends to 300 meters for a road of the same class with the same number or name. In Washington County, matched freeway sections rose from 314 to all 331. Assigned volumes did not change, but the comparison now covers more freeway. With both corrections, the difference on counted roads is +3.2% and on Interstate 89 +37.2%. The table above keeps the same sections before and after. The run warns when the highest count on a gateway's route within 1,000 meters is at least 1.5 times the lowest.
 
-**Sullivan County, NH and Windsor County, VT.** Two complete runs compared the earlier engine with both corrections together. Both converged. The corrected rule restored the northern gateway on New Hampshire Route 10A, with a count of 12,491 vehicles a day. Matched freeway sections rose from 783 to all 942, so the later comparison covers more road.
+**Sullivan County, NH and Windsor County, VT.** Two complete runs compared the earlier engine with both corrections together. Both converged. The corrected rule restored the northern gateway on New Hampshire Route 10A, with a count of 12,491 vehicles a day. The northern Interstate 89 gateway now uses its own count of 14,272 instead of a typical 17,033. Matched freeway sections rose from 783 to all 942, so the later comparison covers more road.
 
 | Measure | Earlier engine | Both corrections |
 | --- | ---: | ---: |
@@ -83,10 +85,13 @@ Agreement with counts did not improve here. A correct boundary does not make the
 **Remaining limits**
 
 - The map data ends about 5 kilometers past the county line. A road that returns farther out counts as leading away.
-- A road that changes its name counts as returning only within 2 kilometers.
-- A smaller road that leaves from an outside stretch gets no gateway. A notice names each road that leaves and returns.
+- A road that changes its name counts as returning only within 2 kilometers. If it changes at an outside junction, both crossings stay gateways even over a shorter distance. So do crossings of a road that takes another number through an outside junction and then returns under its own.
+- A road that keeps its number or name counts as returning at any distance within the mapped area. US 302 in Orange County, Vermont runs 11.5 miles outside and passes through a town. The model leaves out traffic to and from such places. A warning names each road that runs 5 miles or more outside.
+- A divided road that turns back within 300 meters of where it left, after a long loop outside, is read as a turnaround. Its crossings stay gateways.
+- A gateway on an outside stretch can sit on a road that never enters the study counties. The model loads counts for those counties only, so the gateway can take a typical volume or none. It also treats all traffic on that road as bound to, from or through the study area. A warning names each one with its volume. None appeared in the 17 areas checked.
+- A smaller road that leaves from an outside stretch gets no gateway. Notices name each road that leaves and returns and each road that ends on one of those.
 - Ramps that cross the boundary beside a gateway carry traffic that the model does not count there.
-- Only these two study areas have complete before and after runs. In 13 others, only the gateway lists were compared. Those lists showed both restored and removed gateways.
+- Only these two study areas have complete before and after runs. In 15 others, only the gateway lists were compared. Those lists showed both restored and removed gateways.
 
 Keep using the [gateway check](local-evaluation.md#boundary-demand) for every study.
 

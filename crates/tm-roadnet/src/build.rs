@@ -324,6 +324,10 @@ pub struct BoundaryCrossing {
     /// pair of geometry points on opposite sides. For a road that leaves
     /// from an outside stretch, the node where it leaves.
     pub point: LonLat,
+    /// True when the road leaves from an outside stretch, not from the
+    /// counties. The counties' own traffic counts may not cover it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_outside_stretch: bool,
     /// For a one-way link, true when it carries traffic out of the region
     /// and false when it carries traffic in; `None` for a two-way link.
     pub outward: Option<bool>,
@@ -1961,12 +1965,12 @@ pub fn build_network(
             .iter()
             .map(|l| l.gateway.map(|k| ids[&k]))
             .collect();
-        net.boundary_crossings = boundary_crossings(&net.car, r, &gateways);
         let outside: BTreeSet<i64> = edge
             .nodes
             .iter()
             .filter_map(|k| ids.get(k).copied())
             .collect();
+        net.boundary_crossings = boundary_crossings(&net.car, r, &gateways, &outside);
         let of_area = |n: i64| outside.contains(&n) || r.in_polygon(node_point(&net.car, n));
         net.outside_roads = OutsideRoads {
             links: net
@@ -1975,14 +1979,19 @@ pub fn build_network(
                 .iter()
                 .zip(&gateways)
                 .filter(|(l, g)| {
+                    // A link can touch the outside at one point only and
+                    // have both ends in the counties.
                     g.is_none()
-                        && (outside.contains(&l.a_node) || outside.contains(&l.b_node))
+                        && (outside.contains(&l.a_node)
+                            || outside.contains(&l.b_node)
+                            || (l.crosses_boundary && takes_station(l.class)))
                         && of_area(l.a_node)
                         && of_area(l.b_node)
                 })
                 .map(|(l, _)| l.id)
                 .collect(),
             stretches: edge.stretches,
+            ending: edge.ending,
         };
     }
     net.notices = crate::report::build_notices(&net, region.is_some());
@@ -2030,6 +2039,7 @@ fn boundary_crossings(
     car: &ModeNetwork<CarLink>,
     region: &RegionShape,
     gateways: &[Option<i64>],
+    outside: &BTreeSet<i64>,
 ) -> Vec<BoundaryCrossing> {
     let mut out = Vec::new();
     for (l, gateway) in car.links.iter().zip(gateways) {
@@ -2066,6 +2076,7 @@ fn boundary_crossings(
             inner_node: inner,
             outer_node: outer,
             point,
+            from_outside_stretch: outside.contains(&inner),
             outward: (!l.two_way()).then_some(from_a),
         });
     }

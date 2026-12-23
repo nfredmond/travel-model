@@ -23,6 +23,7 @@ pub(super) fn station(id: i64, aadt: f64, su: f64, cu: f64) -> Station {
         volume_source: String::new(),
         road_key: None,
         heading: (0.0, 0.0),
+        from_outside_stretch: false,
     }
 }
 
@@ -992,4 +993,74 @@ fn without_lodes_no_commuter_crosses_the_edge() {
             .count(),
         s.not_modeled.len()
     );
+}
+
+/// The planner is told of every place the crossings alone would not show:
+/// roads removed, long outside stretches, stations outside the counties, and
+/// counts that disagree.
+#[test]
+fn the_notices_name_what_the_gateways_leave_out() {
+    let said = |s: &ExternalSetup| {
+        let mut out = Vec::new();
+        setup::notices(&mut |w, _, text| out.push((w, text)), s);
+        out
+    };
+    let mut s = ExternalSetup {
+        stations: vec![station(3, 20_000.0, 0.0, 0.0), station(4, 0.0, 0.0, 0.0)],
+        ..ExternalSetup::default()
+    };
+    let count = stations::StationCount {
+        layer: tm_check::traffic::HpmsLayer {
+            state_fips: "09".into(),
+            year: 2025,
+        },
+        objectid: 1,
+        route_id: "A101".into(),
+        f_system: 1,
+        facility_type: 2,
+        aadt: 20_000,
+        single_unit: None,
+        combination: None,
+        distance_m: 10.0,
+        route_range: None,
+    };
+    s.stations[0].count = Some(count.clone());
+    let topics = [
+        "end on one of those outside stretches",
+        "run 5 miles or more outside the counties",
+        "where a main road meets a road that leaves and comes back",
+        "the highest is at least 1.5 times the lowest",
+    ];
+    let plain = said(&s);
+    assert!(
+        topics
+            .iter()
+            .all(|t| plain.iter().all(|x| !x.1.contains(t)))
+    );
+    s.ending_roads = vec!["NF 18 (east edge, 0.4 mi)".into()];
+    s.long_returns = vec!["US 302 (north edge, 11.5 mi)".into()];
+    s.stations[1].from_outside_stretch = true;
+    s.stations[1].volume_source = "no volume".into();
+    s.stations[0].count = Some(stations::StationCount {
+        route_range: Some((12_000, 20_000)),
+        ..count
+    });
+    let all = said(&s);
+    let named = [
+        (false, "NF 18 (east edge, 0.4 mi)".to_string()),
+        (true, "US 302 (north edge, 11.5 mi)".to_string()),
+        (
+            true,
+            format!("{}, 0 vehicles a day (no volume)", s.stations[1].label()),
+        ),
+        (
+            true,
+            format!("{} (20000, from 12000 to 20000)", s.stations[0].label()),
+        ),
+    ];
+    for (topic, (warning, name)) in topics.iter().zip(named) {
+        let hit: Vec<_> = all.iter().filter(|x| x.1.contains(topic)).collect();
+        assert_eq!(hit.len(), 1, "{topic}");
+        assert!(hit[0].0 == warning && hit[0].1.contains(&name), "{hit:?}");
+    }
 }

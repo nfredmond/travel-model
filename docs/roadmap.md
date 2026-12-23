@@ -28,7 +28,7 @@ Use the [development record](milestone.md) to distinguish completed tests from p
 
 ## 0.3 proposal. Road changes and boundary tests
 
-**First correction, done in development.** The station rule now follows each road outside the region before it removes a gateway. The acceptance cases pass on every eligible road class with different node numbers. See the [results and limits](milestone.md#gateway-correction). Next, examine the excess traffic on Interstate 89 in Washington County.
+**First correction, done in development.** The station rule now follows each road outside the region before it removes a gateway. The acceptance cases pass with different node numbers, most of them on every eligible road class. See the [results and limits](milestone.md#gateway-correction). Next, examine the excess traffic on Interstate 89 in Washington County.
 
 **Decision.** Can the model identify a credible rerouting response to a closure? A closure provides an observable test. A prohibited movement must carry zero vehicles, displaced travel must be accounted for and an unaffected control should remain unchanged when its costs and demand stay fixed.
 

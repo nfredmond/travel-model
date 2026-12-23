@@ -19,8 +19,8 @@
 //!    other carriageway); the point's volume is the sum. Separate bridges and
 //!    wide medians put the two sides farther apart, so with no partner there
 //!    the search goes on to [`MatchOptions::wide_pair_radius_m`], among
-//!    links that share the road's number or name. With no partner the point
-//!    is unmatched.
+//!    links of the same class that share the road's number or name. With no
+//!    partner the point is unmatched.
 //! 3. For a one-way HPMS section or a ramp (facility types 1 and 4): the
 //!    link must be one-way, and its volume is used. A two-way link leaves the
 //!    point unmatched, because the HPMS count is for one direction only.
@@ -170,8 +170,8 @@ pub struct MatchOptions {
     /// Search radius for the other carriageway of a divided road, meters.
     pub pair_radius_m: f64,
     /// Search radius for the other carriageway where none is within
-    /// [`MatchOptions::pair_radius_m`], among links with the same route
-    /// number or name, meters.
+    /// [`MatchOptions::pair_radius_m`], among links of the same class with
+    /// the same route number or name, meters.
     pub wide_pair_radius_m: f64,
     /// Largest angle between the HPMS line and a link, degrees.
     pub max_angle_deg: f64,
@@ -685,6 +685,7 @@ fn match_one(
                         .total_cmp(&score(b.0, b.1))
                         .then(a.0.cmp(&b.0))
                 };
+                let shared = |k: usize| prep.links[k].road_ids.intersection(&l.road_ids).count();
                 let partner = cands
                     .iter()
                     .filter(opposite)
@@ -696,9 +697,10 @@ fn match_one(
                             .filter(opposite)
                             .filter(|c| {
                                 let r = &prep.links[c.0];
-                                !r.link_road && !r.road_ids.is_disjoint(&l.road_ids)
+                                r.class == l.class && !r.link_road && shared(c.0) > 0
                             })
-                            .min_by(nearest)
+                            // The road with the most numbers in common.
+                            .min_by(|a, b| shared(b.0).cmp(&shared(a.0)).then(nearest(a, b)))
                             .copied()
                     });
                 match partner {
@@ -1857,6 +1859,17 @@ pub(crate) mod tests {
             (Some(90_000.0), None)
         );
         assert_eq!(volume(&[north.clone(), other, bare]), none);
+        // A nearer one-way street with one of the same numbers is not the
+        // other side, and neither is a freeway that shares fewer numbers.
+        let mut both = north.clone();
+        both.road_ids = south.road_ids.clone();
+        let street = road(8, LinkClass::Arterial, 100.0, false, &["ref ca 21"], 9.0);
+        let fewer = road(9, LinkClass::Freeway, 100.0, false, &["ref ca 21"], 9.0);
+        assert_eq!(
+            volume(&[both.clone(), south.clone(), street.clone(), fewer]),
+            (Some(90_000.0), None)
+        );
+        assert_eq!(volume(&[both, street]), none);
         // Nor are a road running the same way, a ramp of the same road, or a
         // span past the limit.
         let same_way = road(5, LinkClass::Freeway, 200.0, true, &["ref i 680"], 9.0);

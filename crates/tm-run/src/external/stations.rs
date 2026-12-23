@@ -19,7 +19,9 @@
 //! outside stretch.
 //! The two directions of a divided road can leave farther apart, where one of
 //! them weaves over the line. A group that only leads out and one of the same
-//! road that only leads in are one station within [`OPPOSITE_JOIN_M`].
+//! road that only leads in are one station within [`OPPOSITE_JOIN_M`]. Two
+//! groups are the same road when a crossing of one has the number or name of
+//! a crossing of the other.
 //! Freeway or expressway crossings within [`CARRIAGEWAY_JOIN_M`] are one
 //! station whatever their names, and so are unnamed crossings of one class.
 //! The station sits at the mean of its crossing points (of the group nearer
@@ -44,7 +46,7 @@ use serde::{Deserialize, Serialize};
 use tm_check::traffic::SectionMatch;
 use tm_data::hpms::{HpmsRegion, HpmsSection};
 use tm_roadnet::geom::haversine_m;
-use tm_roadnet::{FacilityClass, LonLat, RoadNetwork};
+use tm_roadnet::{FacilityClass, LonLat, OutsideStretch, RoadNetwork};
 
 use super::factors::{
     CARRIAGEWAY_JOIN_M, COUNT_SEARCH_M, COUNT_SPREAD, OPPOSITE_JOIN_M, SAME_ROAD_JOIN_M,
@@ -107,6 +109,11 @@ pub struct Station {
     /// leaves in both directions), the direction from the region's center.
     #[serde(default)]
     pub heading: (f64, f64),
+    /// True when the road leaves from an outside stretch of another road.
+    /// The counties' counts end at the county line, so the station can have
+    /// a typical volume, or none, where the road itself is counted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_outside_stretch: bool,
 }
 
 impl Station {
@@ -216,6 +223,7 @@ pub fn group_crossings(
         key: Option<String>,
         label: String,
         outward: Option<bool>,
+        from_outside: bool,
     }
     let mut cands: Vec<Cand> = Vec::new();
     for c in &net.boundary_crossings {
@@ -245,6 +253,7 @@ pub fn group_crossings(
                 },
                 point: c.point,
                 outward: c.outward,
+                from_outside: c.from_outside_stretch,
                 class,
                 highway: l.highway.clone(),
                 key: road_key(&l.route_ref, &l.name),
@@ -305,23 +314,31 @@ pub fn group_crossings(
     };
     // The two directions of one road that leave apart from each other, the
     // nearest pairs first.
-    let all = |members: &[usize], out: bool| {
-        members.iter().all(|&m| cands[m].outward == Some(out)) && cands[members[0]].key.is_some()
+    let all = |members: &[usize], out: bool| members.iter().all(|&m| cands[m].outward == Some(out));
+    let same_road = |x: &[usize], y: &[usize]| {
+        x.iter()
+            .any(|&i| cands[i].key.is_some() && y.iter().any(|&j| cands[i].key == cands[j].key))
     };
     let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
     for (&a, x) in groups.iter().filter(|g| all(g.1, true)) {
         for (&b, y) in groups.iter().filter(|g| all(g.1, false)) {
             let d = haversine_m(mean(x), mean(y));
-            if cands[a].key == cands[b].key && d <= OPPOSITE_JOIN_M {
+            if same_road(x, y) && d <= OPPOSITE_JOIN_M {
                 pairs.push((d, a, b));
             }
         }
     }
-    pairs.sort_by(|x, y| x.0.total_cmp(&y.0).then((x.1, x.2).cmp(&(y.1, y.2))));
     let mut places: BTreeMap<usize, LonLat> = groups
         .iter()
         .map(|(&k, members)| (k, mean(members)))
         .collect();
+    // Equal distances go by place, not by the order of the links.
+    let west_first = |p: LonLat, q: LonLat| p.lon.total_cmp(&q.lon).then(p.lat.total_cmp(&q.lat));
+    pairs.sort_by(|x, y| {
+        x.0.total_cmp(&y.0)
+            .then_with(|| west_first(places[&x.1], places[&y.1]))
+            .then_with(|| west_first(places[&x.2], places[&y.2]))
+    });
     for (_, a, b) in pairs {
         if !(groups.contains_key(&a.min(b)) && places.contains_key(&a.max(b)))
             || !all(&groups[&a], true)
@@ -332,7 +349,10 @@ pub fn group_crossings(
         let (keep, drop) = (a.min(b), a.max(b));
         let joined = groups.remove(&drop).expect("an unpaired group");
         let place = places.remove(&drop).expect("a place for each group");
-        if haversine_m(center, place) < haversine_m(center, places[&keep]) {
+        let nearer = haversine_m(center, place)
+            .total_cmp(&haversine_m(center, places[&keep]))
+            .then_with(|| west_first(place, places[&keep]));
+        if nearer.is_lt() {
             places.insert(keep, place);
         }
         groups
@@ -343,11 +363,16 @@ pub fn group_crossings(
     let mut out = Vec::new();
     for (k, (root, members)) in groups.into_iter().enumerate() {
         let location = places[&root];
-        // The highest class among the members, and the first member's road.
+        // The road of the highest class, a numbered or named one first, then
+        // in alphabetical order.
+        let rank = |m: usize| {
+            let c = &cands[m];
+            (c.class, c.key.is_none(), &c.key, &c.label, &c.highway)
+        };
         let best = members
             .iter()
             .copied()
-            .min_by(|&x, &y| cands[x].class.cmp(&cands[y].class).then(x.cmp(&y)))
+            .min_by(|&x, &y| rank(x).cmp(&rank(y)))
             .expect("a group has a member");
         let mut links: Vec<i64> = members.iter().map(|&m| cands[m].link).collect();
         links.sort_unstable();
@@ -381,16 +406,17 @@ pub fn group_crossings(
             volume_source: String::new(),
             road_key: cands[best].key.clone(),
             heading: (hx, hy),
+            from_outside_stretch: members.iter().any(|&m| cands[m].from_outside),
         });
     }
     (out, skipped)
 }
 
-/// The roads that leave the counties and come back, one label each, with
-/// the edge they are on and the length of the longest path.
-pub fn returning_roads(net: &RoadNetwork, center: LonLat) -> Vec<String> {
+/// Outside stretches (`tm_roadnet::OutsideRoads`), one label for each road
+/// and edge, with the length of the longest path.
+pub fn list_stretches(stretches: &[OutsideStretch], center: LonLat) -> Vec<String> {
     let mut longest: BTreeMap<String, f64> = BTreeMap::new();
-    for s in &net.outside_roads.stretches {
+    for s in stretches {
         let at = offset_m(
             center,
             LonLat {
@@ -526,14 +552,15 @@ pub fn class_default(hpms: &HpmsRegion, class: StationClass) -> Option<ClassDefa
 /// of a class that stations take (freeway, expressway, arterial, or
 /// collector), other than the station's own links. Where two or more such
 /// links meet the crossing there, none is taken (a junction at the line),
-/// and the station keeps to its own road's name. `at_node` lists the links
+/// and the station keeps to its own road's name. A road that leaves from an
+/// outside stretch starts at a junction, so none is taken there either. `at_node` lists the links
 /// at each node.
 pub fn road_links(st: &Station, net: &RoadNetwork, at_node: &BTreeMap<i64, Vec<i64>>) -> Vec<i64> {
     let mut out = st.links.clone();
     for c in net
         .boundary_crossings
         .iter()
-        .filter(|c| st.links.contains(&c.link_id))
+        .filter(|c| st.links.contains(&c.link_id) && !c.from_outside_stretch)
     {
         let next: Vec<i64> = at_node
             .get(&c.inner_node)

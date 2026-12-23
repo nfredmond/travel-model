@@ -1,15 +1,18 @@
 //! Where external stations go when a road crosses the counties' outline more
 //! than once. Every case is a small fictional network whose answer can be
-//! read off a sketch. Each runs on every road class that stations take and
+//! read off a sketch. Most run on every road class that stations take, and all
 //! under several numberings of the map's points and lines, which must not
 //! change the answer.
 
 use std::collections::BTreeMap;
 
+use tm_check::traffic::{HpmsLayer, SectionMatch};
 use tm_data::geo::RegionShape;
+use tm_data::hpms::{HpmsRegion, HpmsSection, HpmsState};
 use tm_data::osm::{OsmNetworkData, OsmNode, OsmSource, OsmWay, PbfHeader, compute_coverage};
+use tm_data::region::StateFips;
 use tm_roadnet::{BuildOptions, LonLat, RoadNetwork, build_network};
-use tm_run::external::stations::{Station, group_crossings, returning_roads};
+use tm_run::external::stations::{Station, group_crossings, list_stretches, size_stations};
 
 /// A place as (row, column), 0.01 degree apart. The county is rows and
 /// columns 0 to 10. A row is 1.1 km and a column 0.8 km. Points 20 rows or
@@ -439,8 +442,9 @@ fn a_main_road_that_leaves_an_outside_stretch_is_the_station() {
 
 /// A divided road that leaves and returns 6.7 km apart, with an interchange
 /// outside: a cross road over it at row 5, joined by a ramp each way on each
-/// side.
+/// side. The ramps are of the road's own class.
 fn interchange(hw: &str, cross: Way) -> Vec<Way> {
+    let ramp = format!("{hw}_link");
     let mut roads = vec![
         one(
             hw,
@@ -466,26 +470,10 @@ fn interchange(hw: &str, cross: Way) -> Vec<Way> {
                 (2.1, 9.0),
             ],
         ),
-        one(
-            "motorway_link",
-            "",
-            &[(4.6, 11.0), (4.8, 11.2), (5.0, 11.2)],
-        ),
-        one(
-            "motorway_link",
-            "",
-            &[(5.0, 11.2), (5.2, 11.2), (5.4, 11.0)],
-        ),
-        one(
-            "motorway_link",
-            "",
-            &[(5.4, 10.9), (5.2, 10.7), (5.0, 10.7)],
-        ),
-        one(
-            "motorway_link",
-            "",
-            &[(5.0, 10.7), (4.8, 10.7), (4.6, 10.9)],
-        ),
+        one(&ramp, "", &[(4.6, 11.0), (4.8, 11.2), (5.0, 11.2)]),
+        one(&ramp, "", &[(5.0, 11.2), (5.2, 11.2), (5.4, 11.0)]),
+        one(&ramp, "", &[(5.4, 10.9), (5.2, 10.7), (5.0, 10.7)]),
+        one(&ramp, "", &[(5.0, 10.7), (4.8, 10.7), (4.6, 10.9)]),
     ];
     roads.push(cross);
     roads
@@ -493,7 +481,7 @@ fn interchange(hw: &str, cross: Way) -> Vec<Way> {
 
 #[test]
 fn a_main_road_at_an_outside_interchange_is_the_station() {
-    for hw in ["motorway", "trunk"] {
+    for hw in CLASSES {
         check(
             &format!("{hw} interchange, cross road leading away"),
             &interchange(
@@ -536,27 +524,26 @@ fn a_main_road_at_an_outside_interchange_is_the_station() {
             &[],
         );
         // Both ways out along the cross road are one station.
-        let net = build(
-            &interchange(
-                hw,
-                two(
-                    "primary",
-                    "R 2",
-                    &[(-30.0, 10.7), (5.0, 10.7), (5.0, 11.2), (40.0, 11.2)],
-                ),
+        let roads = interchange(
+            hw,
+            two(
+                "primary",
+                "R 2",
+                &[(-30.0, 10.7), (5.0, 10.7), (5.0, 11.2), (40.0, 11.2)],
             ),
-            0,
         );
-        let st = stations(&net);
-        assert_eq!(st.len(), 1, "{st:?}");
-        assert_eq!((st[0].road.as_str(), st[0].links.len()), ("R 2", 2));
-        // Its two links lead north and south, so its direction is the one
-        // from the center of the county, east.
-        assert!(
-            st[0].heading.0 > 4_000.0 && st[0].heading.1.abs() < 1.0,
-            "{:?}",
-            st[0].heading
-        );
+        for numbering in 0..NUMBERINGS {
+            let st = stations(&build(&roads, numbering));
+            assert_eq!(st.len(), 1, "{st:?}");
+            assert_eq!((st[0].road.as_str(), st[0].links.len()), ("R 2", 2));
+            // Its two links lead north and south, so its direction is the one
+            // from the center of the county, east.
+            assert!(
+                st[0].heading.0 > 4_000.0 && st[0].heading.1.abs() < 1.0,
+                "{:?}",
+                st[0].heading
+            );
+        }
     }
 }
 
@@ -724,57 +711,133 @@ fn ramps_beside_a_gateway_leave_it_in_place() {
 
 #[test]
 fn a_road_ending_on_an_outside_stretch_is_no_way_out() {
-    // R 3 leaves the county and ends where R 1, itself returning, passes.
-    let mut roads = undivided_return("primary", "R 1", 8.0);
-    roads[0].pts.insert(2, (5.0, 11.0));
-    roads.push(two(
-        "tertiary",
-        "R 3",
-        &[(5.0, 9.0), (5.0, 10.5), (5.0, 11.0)],
-    ));
-    check("a road ending on a stretch", &roads, &[]);
-    // A minor road leads away from R 1, so R 3 leads there.
-    let mut minor = roads.clone();
-    minor[0].pts.insert(3, (6.0, 11.0));
-    minor.push(two("tertiary", "R 4", &[(6.0, 11.0), (6.0, 40.0)]));
-    check(
-        "a road ending on a stretch that a minor road leaves",
-        &minor,
-        &[("R 3", (5.0, 9.75), 1)],
-    );
-    // A main road gets the gateway itself.
-    minor[2].highway = "primary".into();
-    check(
-        "a road ending on a stretch that a main road leaves",
-        &minor,
-        &[("R 4", (6.0, 11.0), 1)],
-    );
-    // One that already has a gateway at the line is still a way out.
-    minor[2].pts.insert(0, (6.0, 9.0));
-    check(
-        "a road ending on a stretch that another gateway road crosses",
-        &minor,
-        &[("R 3", (5.0, 9.75), 1), ("R 4", (6.0, 10.0), 1)],
-    );
-    // It passes through instead, and leads away.
-    roads[1].pts.push((5.0, 40.0));
-    check(
-        "a road crossing a stretch",
-        &roads,
-        &[("R 3", (5.0, 9.75), 1)],
-    );
-    // The same through an interchange, whose cross road is minor.
-    let through = |pts: &[P]| interchange("motorway", two("tertiary", "R 2", pts));
-    check(
-        "a minor road from the county through an interchange",
-        &through(&[(5.0, 9.0), (5.0, 10.7), (5.0, 11.2), (5.0, 40.0)]),
-        &[("R 2", (5.0, 9.85), 1)],
-    );
-    check(
-        "a minor road over an interchange",
-        &through(&[(-30.0, 10.7), (5.0, 10.7), (5.0, 11.2), (5.0, 40.0)]),
-        &[],
-    );
+    for hw in CLASSES {
+        for minor in ["secondary", "tertiary"] {
+            let what = format!("{minor} and {hw}");
+            // R 3 leaves the county and ends where R 1, itself returning,
+            // passes.
+            let mut roads = undivided_return(hw, "R 1", 8.0);
+            roads[0].pts.insert(2, (5.0, 11.0));
+            roads.push(two(minor, "R 3", &[(5.0, 9.0), (5.0, 10.5), (5.0, 11.0)]));
+            check(&format!("{what}, ending on a stretch"), &roads, &[]);
+            // A minor road leads away from R 1, so R 3 leads there.
+            let mut third = roads.clone();
+            third[0].pts.insert(3, (6.0, 11.0));
+            third.push(two(minor, "R 4", &[(6.0, 11.0), (6.0, 40.0)]));
+            check(
+                &format!("{what}, on a stretch that a minor road leaves"),
+                &third,
+                &[("R 3", (5.0, 9.75), 1)],
+            );
+            // A main road gets the gateway itself.
+            third[2].highway = "primary".into();
+            check(
+                &format!("{what}, on a stretch that a main road leaves"),
+                &third,
+                &[("R 4", (6.0, 11.0), 1)],
+            );
+            // One that already has a gateway at the line is still a way out.
+            third[2].pts.insert(0, (6.0, 9.0));
+            check(
+                &format!("{what}, on a stretch that another gateway road crosses"),
+                &third,
+                &[("R 3", (5.0, 9.75), 1), ("R 4", (6.0, 10.0), 1)],
+            );
+            // It passes through instead, and leads away.
+            let mut past = roads.clone();
+            past[1].pts.push((5.0, 40.0));
+            check(
+                &format!("{what}, crossing a stretch"),
+                &past,
+                &[("R 3", (5.0, 9.75), 1)],
+            );
+            // Across R 1 it goes on as R 4, which only loops back to R 1.
+            let mut looped = roads.clone();
+            looped[0].pts.insert(3, (7.0, 11.0));
+            looped.push(two(
+                minor,
+                "R 4",
+                &[(5.0, 11.0), (5.0, 12.0), (7.0, 12.0), (7.0, 11.0)],
+            ));
+            check(
+                &format!("{what}, going on in a loop of another name"),
+                &looped,
+                &[],
+            );
+            // The same with a side street on the loop.
+            looped.push(two("residential", "", &[(7.0, 12.0), (7.0, 12.4)]));
+            check(
+                &format!("{what}, going on in a loop with a side street"),
+                &looped,
+                &[],
+            );
+        }
+        // The same through an interchange, whose cross road is minor.
+        let through = |pts: &[P]| interchange(hw, two("tertiary", "R 2", pts));
+        check(
+            &format!("a minor road from the county through a {hw} interchange"),
+            &through(&[(5.0, 9.0), (5.0, 10.7), (5.0, 11.2), (5.0, 40.0)]),
+            &[("R 2", (5.0, 9.85), 1)],
+        );
+        check(
+            &format!("a minor road over a {hw} interchange"),
+            &through(&[(-30.0, 10.7), (5.0, 10.7), (5.0, 11.2), (5.0, 40.0)]),
+            &[],
+        );
+    }
+}
+
+/// A main road crosses two returning roads 3.3 km apart, with a side street
+/// between them. It leads away only past each of them.
+#[test]
+fn a_main_road_between_two_outside_stretches_is_no_gateway() {
+    for hw in CLASSES {
+        let stretch = |route: &str, from: f64, col: f64| {
+            let mid = from + 1.5;
+            two(
+                hw,
+                route,
+                &[
+                    (from, 9.0),
+                    (from, col),
+                    (mid, col),
+                    (from + 3.0, col),
+                    (from + 3.0, 9.0),
+                ],
+            )
+        };
+        let mut roads = vec![
+            stretch("R 1", 1.0, 11.0),
+            stretch("R 3", 5.5, 11.0),
+            two(
+                "primary",
+                "R 2",
+                &[
+                    (2.5, 40.0),
+                    (2.5, 11.0),
+                    (2.5, 10.6),
+                    (4.5, 10.6),
+                    (7.0, 10.6),
+                    (7.0, 11.0),
+                    (7.0, 40.0),
+                ],
+            ),
+            two("residential", "", &[(4.5, 10.6), (4.5, 10.8)]),
+        ];
+        let both = [("R 2", (2.5, 11.0), 1), ("R 2", (7.0, 11.0), 1)];
+        check(
+            &format!("a main road across two {hw} stretches"),
+            &roads,
+            &both,
+        );
+        // A third main road leaves from between them.
+        roads.push(two("primary", "R 5", &[(4.5, 10.6), (4.4, 40.0)]));
+        check(
+            &format!("a main road from between two {hw} stretches"),
+            &roads,
+            &[both[0], both[1], ("R 5", (4.5, 10.6), 1)],
+        );
+    }
 }
 
 /// Interstate 89 at a county corner: one direction leaves, clips the corner
@@ -922,12 +985,39 @@ fn a_road_goes_through_a_roundabout_as_through_any_junction() {
 
 #[test]
 fn the_returning_roads_are_listed_with_their_length() {
-    let net = build(&undivided_return("primary", "R 1", 4.0), 0);
-    let listed = returning_roads(&net, pos(CENTER));
-    // From the line out 1 column, up 2 rows and back 1 column is 3.8 km, 2.4
-    // miles. The two directions of travel are one road.
-    assert_eq!(listed, ["R 1 (southeast edge, 2.4 mi)"]);
-    assert!(!net.outside_roads.links.is_empty());
+    for hw in CLASSES {
+        let mut roads = undivided_return(hw, "R 1", 4.0);
+        // R 3 ends on R 1 outside.
+        roads[0].pts.insert(2, (3.0, 11.0));
+        roads.push(two("tertiary", "R 3", &[(3.0, 9.0), (3.0, 11.0)]));
+        for numbering in 0..NUMBERINGS {
+            let net = build(&roads, numbering);
+            let outside = &net.outside_roads;
+            // From the line out 1 column, up 2 rows and back 1 column is
+            // 3.8 km, 2.4 miles. The two directions of travel are one road.
+            assert_eq!(
+                list_stretches(&outside.stretches, pos(CENTER)),
+                ["R 1 (southeast edge, 2.4 mi)"]
+            );
+            // One column is 0.8 km, 0.5 miles.
+            assert_eq!(
+                list_stretches(&outside.ending, pos(CENTER)),
+                ["R 3 (southeast edge, 0.5 mi)"]
+            );
+            assert!(!outside.links.is_empty());
+        }
+    }
+    // A road that clips the line between two junctions is all in the area.
+    let net = build(
+        &[
+            two("primary", "R 1", &[(2.0, 9.0), (3.0, 10.1), (4.0, 9.0)]),
+            two("primary", "R 1", &[(2.0, 9.0), (2.0, 8.0)]),
+            two("primary", "R 1", &[(4.0, 9.0), (4.0, 8.0)]),
+        ],
+        0,
+    );
+    assert_eq!(net.outside_roads.links.len(), 1);
+    assert!(net.outside_roads.stretches.is_empty() && stations(&net).is_empty());
     // A network without one says nothing, and saves nothing.
     let net = build(&[two("primary", "R 1", &[(2.0, 9.0), (2.0, 40.0)])], 0);
     assert!(net.outside_roads.is_empty());
@@ -935,4 +1025,218 @@ fn the_returning_roads_are_listed_with_their_length() {
     assert!(!saved.contains("outside_roads"));
     let back: RoadNetwork = serde_json::from_str(&saved).unwrap();
     assert_eq!(back, net);
+}
+
+/// A road of its own class can lose its number for a stretch. One roadway
+/// leaves as two links side by side, one of them unnamed, and the other
+/// enters 3.3 km away. Whichever link comes first, it is one station.
+#[test]
+fn an_unnamed_roadway_beside_a_numbered_one_does_not_split_a_station() {
+    for hw in ["motorway", "trunk"] {
+        check(
+            &format!("{hw} with an unnamed roadway"),
+            &[
+                one(hw, "R 1", &[(2.0, 9.0), (2.0, 11.0), (2.0, 40.0)]),
+                one(hw, "", &[(2.2, 9.0), (2.2, 11.0), (2.2, 40.0)]),
+                one(hw, "R 1", &[(5.0, 40.0), (5.0, 11.0), (5.0, 9.0)]),
+            ],
+            &[("R 1", (5.0, 10.0), 3)],
+        );
+    }
+}
+
+/// The cross road of an outside interchange has a side street on its bridge.
+/// Only the link that leaves the interchange is a gateway.
+#[test]
+fn a_link_within_an_outside_interchange_is_no_gateway() {
+    for hw in CLASSES {
+        let mut roads = interchange(
+            hw,
+            two(
+                "primary",
+                "R 2",
+                &[
+                    (5.0, 10.7),
+                    (5.0, 10.95),
+                    (5.0, 11.2),
+                    (5.0, 12.0),
+                    (5.0, 40.0),
+                ],
+            ),
+        );
+        // A loop of streets, so its corner stays a junction.
+        roads.push(two(
+            "residential",
+            "",
+            &[(5.0, 10.95), (5.1, 10.96), (5.1, 10.94), (5.0, 10.95)],
+        ));
+        roads.push(two("residential", "", &[(5.0, 10.95), (4.9, 10.95)]));
+        check(
+            &format!("{hw} interchange with a street on the bridge"),
+            &roads,
+            &[("R 2", (5.0, 11.2), 1)],
+        );
+    }
+}
+
+/// A road from the county merges at a slant onto one that only returns. The
+/// returning road lies straight ahead, and it leads nowhere else.
+#[test]
+fn a_road_merging_onto_an_outside_stretch_is_no_way_out() {
+    for hw in CLASSES {
+        for minor in ["primary", "tertiary"] {
+            let mut roads = vec![
+                two(
+                    hw,
+                    "R 1",
+                    &[
+                        (2.0, 9.0),
+                        (2.0, 11.0),
+                        (5.0, 11.0),
+                        (8.0, 11.0),
+                        (8.0, 9.0),
+                    ],
+                ),
+                two(minor, "R 3", &[(3.0, 9.0), (4.0, 10.6), (5.0, 11.0)]),
+            ];
+            check(&format!("{minor} merging onto {hw}"), &roads, &[]);
+            // Straight ahead a third road leads away instead.
+            roads.push(two(
+                "tertiary",
+                "R 4",
+                &[(5.0, 11.0), (7.0, 12.0), (7.0, 40.0)],
+            ));
+            check(
+                &format!("{minor} meeting {hw} with a road ahead"),
+                &roads,
+                &[("R 3", (3.5, 9.8), 1)],
+            );
+        }
+    }
+}
+
+/// Two unnamed roads of one class are not known to be the same road.
+#[test]
+fn an_unnamed_minor_road_off_an_unnamed_stretch_is_no_gateway() {
+    for hw in ["secondary", "tertiary"] {
+        let mut roads = undivided_return(hw, "", 8.0);
+        roads[0].pts.insert(2, (5.0, 11.0));
+        roads.push(two(hw, "", &[(5.0, 11.0), (5.0, 40.0)]));
+        check(&format!("unnamed {hw} off its own class"), &roads, &[]);
+    }
+}
+
+/// An interchange on an outside stretch joins freeway I 9, which never enters
+/// the county. Its own count can lie in a county the study does not load. The
+/// station then has a typical volume or none, never another road's count, and
+/// is marked so the planner is told.
+#[test]
+fn a_station_on_an_outside_stretch_does_not_borrow_another_roads_count() {
+    let mut roads = interchange(
+        "motorway",
+        two(
+            "motorway",
+            "I 9",
+            &[(-30.0, 11.2), (5.0, 11.2), (40.0, 11.2)],
+        ),
+    );
+    // The only other counted road at the junction comes from the county and
+    // ends there.
+    roads.push(two(
+        "tertiary",
+        "R 3",
+        &[(5.0, 9.0), (5.0, 10.2), (5.0, 11.2)],
+    ));
+    for numbering in 0..NUMBERINGS {
+        let net = build(&roads, numbering);
+        let sized = |counts: &[(&str, u8, i64)]| {
+            let mut sections = Vec::new();
+            let mut matches = Vec::new();
+            for (k, &(road, f_system, aadt)) in counts.iter().enumerate() {
+                let link = net
+                    .car
+                    .links
+                    .iter()
+                    .find(|l| {
+                        l.route_ref.as_deref() == Some(road)
+                            && [l.a_node, l.b_node]
+                                .iter()
+                                .any(|&n| (net.car.node(n).lon - pos((5.0, 11.2)).lon).abs() < 1e-6)
+                    })
+                    .unwrap();
+                sections.push(section(k as i64, f_system, aadt, link.geometry.clone()));
+                matches.push(matched(k as i64, f_system, aadt, link.id));
+            }
+            let hpms = HpmsRegion {
+                states: vec![HpmsState {
+                    state: StateFips::new("09").unwrap(),
+                    data_year: 2025,
+                    service_url: String::new(),
+                    sections,
+                }],
+            };
+            let mut st = stations(&net);
+            size_stations(&mut st, &net, &matches, &hpms);
+            assert_eq!((st.len(), st[0].road.as_str()), (1, "I 9"), "{st:?}");
+            assert!(st[0].from_outside_stretch);
+            (st[0].aadt, st[0].count.is_some())
+        };
+        // R 3's count beside the junction is not I 9's.
+        assert_eq!(sized(&[("R 3", 5, 900)]), (0.0, false));
+        assert_eq!(
+            sized(&[("R 3", 5, 900), ("I 9", 1, 60_000)]),
+            (60_000.0, true)
+        );
+    }
+    // At the county line a station is not marked.
+    let net = build(&[two("primary", "R 1", &[(2.0, 9.0), (2.0, 40.0)])], 0);
+    assert!(!stations(&net)[0].from_outside_stretch);
+}
+
+fn section(objectid: i64, f_system: u8, aadt: i64, path: Vec<LonLat>) -> HpmsSection {
+    HpmsSection {
+        objectid,
+        data_year: Some(2025),
+        route_id: format!("A{objectid}"),
+        begin_point: 0.0,
+        end_point: 0.1,
+        f_system: Some(f_system),
+        facility_type: Some(2),
+        county_id: Some(15),
+        urban_id: Some(99_999),
+        through_lanes: Some(2),
+        aadt: Some(aadt),
+        aadt_value_text: None,
+        aadt_value_date: None,
+        aadt_single_unit: None,
+        aadt_combination: None,
+        section_length_mi: Some(0.1),
+        route_number: None,
+        route_name: None,
+        nhs: None,
+        paths: vec![path],
+    }
+}
+
+fn matched(objectid: i64, f_system: u8, aadt: i64, link: i64) -> SectionMatch {
+    SectionMatch {
+        layer: HpmsLayer {
+            state_fips: "09".into(),
+            year: 2025,
+        },
+        objectid,
+        route_id: format!("A{objectid}"),
+        f_system,
+        facility_type: 2,
+        aadt,
+        trucks: None,
+        length_mi: 0.1,
+        points: 10,
+        matched_points: 10,
+        model_volume: None,
+        unmatched: None,
+        main_link: Some(link),
+        main_link_class: None,
+        class_fits: Some(true),
+    }
 }

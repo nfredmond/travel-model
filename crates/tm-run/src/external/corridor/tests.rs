@@ -151,6 +151,7 @@ fn inventory_groups_contiguous_hpms_sections_and_rejects_partial_matches() {
                 inner_node: if out { l.from } else { l.to },
                 outer_node: if out { l.to } else { l.from },
                 outward: Some(out),
+                from_outside_stretch: false,
             }
         })
         .collect();

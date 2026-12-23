@@ -277,6 +277,10 @@ pub const COUNT_SEARCH_M: f64 = 1_000.0;
 /// judgment.
 pub const COUNT_SPREAD: f64 = 1.5;
 pub const SAME_ROAD_JOIN_M: f64 = 2_000.0;
+/// A road that returns to the counties after at least this many miles outside
+/// gets a warning, since it can pass towns that are ways out in their own
+/// right. This program's judgment.
+pub const LONG_RETURN_MI: f64 = 5.0;
 /// Carriageways of a divided road, or unnamed crossings of one class,
 /// closer than this are one station, meters. This program's judgment.
 pub const CARRIAGEWAY_JOIN_M: f64 = 300.0;

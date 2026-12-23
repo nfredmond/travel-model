@@ -116,6 +116,13 @@ pub struct ExternalSetup {
     /// there (see `tm_roadnet::outside`), by label.
     #[serde(default)]
     pub returning_roads: Vec<String>,
+    /// Roads that leave the counties and end on one of those, by label.
+    #[serde(default)]
+    pub ending_roads: Vec<String>,
+    /// The returning roads with a long outside stretch
+    /// ([`factors::LONG_RETURN_MI`]), by label.
+    #[serde(default)]
+    pub long_returns: Vec<String>,
     /// Boundary crossings found, and those left out by class.
     pub crossings: usize,
     pub crossings_skipped: BTreeMap<String, usize>,

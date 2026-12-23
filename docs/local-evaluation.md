@@ -36,8 +36,9 @@ The resident model locates work inside the region. It later changes the trips lo
 2. Look for each road in `results/external_stations.csv`. Use its road name and coordinates. Do not filter by `class`, which can come from the traffic count.
 3. If a road leads away from the region and has no station where it finally leaves, the model dropped a real gateway. In **Notices**, read the entry about roads that leave and come back. Check whether the outside stretch meets another road that leads away or serves a community. The development version gives a gateway there only to freeways, expressways and principal arterials.
 4. If a road only leaves and returns, with nothing outside that adds traffic, its station is false. Check unnamed roads too.
-5. Read any notice that counts at a station differ by half or more. Confirm the right count with the agency that publishes it.
-6. Do not rely on traffic near a wrong or missing station. Matching the adjustment targets does not rule out either error.
+5. Read any notice that counts at a station disagree. It appears when the highest is at least 1.5 times the lowest. Confirm the right count with the agency that publishes it.
+6. Read any warning about a station outside the counties or a road that runs 5 miles or more outside. The first can carry a typical volume or none. The second leaves out traffic to the places it passes. Adding the neighboring county to the study addresses both.
+7. Do not rely on traffic near a wrong or missing station. Matching the adjustment targets does not rule out either error.
 
 In **Reality check**, expand **Boundary trip estimates and count inputs**. A through trip starts and ends outside the region and crosses the modeled boundary twice. A commuter, nonwork driver or truck with one end inside contributes one crossing. The station inputs mix counts and estimates. The trip figures describe selected components of demand in the last iteration. They are neither observed weekday movements nor a breakdown of miles on a particular road.
 

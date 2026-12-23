@@ -1670,6 +1670,7 @@ mod tests {
             volume_source: String::new(),
             road_key: None,
             heading: (1.0, 0.0),
+            from_outside_stretch: false,
         };
         let setup = crate::external::ExternalSetup {
             zones: 2,

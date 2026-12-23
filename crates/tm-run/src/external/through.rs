@@ -358,6 +358,7 @@ mod tests {
             volume_source: String::new(),
             road_key: Some(key.to_ascii_lowercase()),
             heading: (0.0, 0.0),
+            from_outside_stretch: false,
         }
     }
 

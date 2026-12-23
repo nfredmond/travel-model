@@ -196,7 +196,16 @@ pub fn build(ctx: &mut RunContext<'_>, st: &RegionState) -> Result<(ExternalSetu
     setup.crossings = net.boundary_crossings.len();
     let (mut found, skipped) = stations::group_crossings(net, z as i64 + 1, center);
     setup.crossings_skipped = skipped;
-    setup.returning_roads = stations::returning_roads(net, center);
+    let outside = &net.outside_roads;
+    setup.returning_roads = stations::list_stretches(&outside.stretches, center);
+    setup.ending_roads = stations::list_stretches(&outside.ending, center);
+    let long: Vec<_> = outside
+        .stretches
+        .iter()
+        .filter(|s| s.length_mi >= factors::LONG_RETURN_MI)
+        .cloned()
+        .collect();
+    setup.long_returns = stations::list_stretches(&long, center);
     // Each station must serve at least one zone in both directions.
     // In a region split by a bay or a county line, requiring access to
     // every zone would wrongly discard valid stations on each shore.
@@ -565,7 +574,7 @@ pub fn notices(say: &mut dyn FnMut(bool, &str, String), s: &ExternalSetup) {
         false,
         "external-stations",
         format!(
-            "External stations: {} roads leave the region ({} crossing links of the OpenStreetMap network across the county outline, joined into one station per road). {} stations take their daily volume from an HPMS count within {:.0} m on the same road; the rest take the median AADT of the region's HPMS count sections of their class outside urban areas (a stated default). Crossings left out: {}. Ramps are covered by the freeway beside them; local roads carry no HPMS count and little traffic across a county line, and are not modeled. Station volumes are in results/external_stations.csv. This program's judgment: the joining distances ({:.0} m for one road, {:.0} m for carriageways) and the count search distance.",
+            "External stations: {} roads leave the region ({} crossing links of the OpenStreetMap network at the edge of the study area, joined into one station per road). {} stations take their daily volume from an HPMS count within {:.0} m on the same road; the rest take the median AADT of the region's HPMS count sections of their class outside urban areas (a stated default). Crossings left out: {}. Ramps are covered by the freeway beside them; local roads carry no HPMS count and little traffic across a county line, and are not modeled. Station volumes are in results/external_stations.csv. This program's judgment: the joining distances ({:.0} m for one road, {:.0} m for carriageways) and the count search distance.",
             s.stations.len(),
             s.crossings,
             counted,
@@ -590,6 +599,53 @@ pub fn notices(say: &mut dyn FnMut(bool, &str, String), s: &ExternalSetup) {
             ),
         );
     }
+    if !s.ending_roads.is_empty() {
+        say(
+            false,
+            "external-stations",
+            format!(
+                "{} more road(s) leave the counties and end on one of those outside stretches. They lead nowhere else, so the places where they cross are not stations: {}.",
+                s.ending_roads.len(),
+                s.ending_roads.join("; ")
+            ),
+        );
+    }
+    if !s.long_returns.is_empty() {
+        say(
+            true,
+            "external-stations",
+            format!(
+                "{} road(s) run {:.0} miles or more outside the counties before they come back under the same number or name: {}. Neither crossing is a station, so the model has no traffic to or from the places they pass on the way. Add the neighboring county to the study if that traffic matters.",
+                s.long_returns.len(),
+                factors::LONG_RETURN_MI,
+                s.long_returns.join("; ")
+            ),
+        );
+    }
+    let borrowed: Vec<String> = s
+        .stations
+        .iter()
+        .filter(|st| st.from_outside_stretch)
+        .map(|st| {
+            format!(
+                "{}, {} vehicles a day ({})",
+                st.label(),
+                thousands(st.aadt),
+                st.volume_source
+            )
+        })
+        .collect();
+    if !borrowed.is_empty() {
+        say(
+            true,
+            "external-stations",
+            format!(
+                "{} station(s) are outside the counties, where a main road meets a road that leaves and comes back: {}. The model loads traffic counts for the study counties only, so such a station can lack its road's own count and take a typical volume, or none. Traffic that stays on the main road never enters the counties, but the model treats the whole volume as traffic to, from or through the study area. Check each volume, or add the neighboring county to the study.",
+                borrowed.len(),
+                borrowed.join("; ")
+            ),
+        );
+    }
     let disagree: Vec<String> = s
         .stations
         .iter()
@@ -604,9 +660,10 @@ pub fn notices(say: &mut dyn FnMut(bool, &str, String), s: &ExternalSetup) {
             true,
             "external-stations",
             format!(
-                "At {} station(s) the traffic counts on the route within {:.0} m differ by half or more. Each station uses the nearest count, listed first with the range: {}. Confirm the right count with the agency that publishes it.",
+                "At {} station(s) the traffic counts on the route within {:.0} m disagree: the highest is at least {} times the lowest. Each station uses the nearest count, listed first with the range: {}. Confirm the right count with the agency that publishes it.",
                 disagree.len(),
                 factors::COUNT_SEARCH_M,
+                factors::COUNT_SPREAD,
                 disagree.join("; ")
             ),
         );
