@@ -205,7 +205,8 @@ impl Frame {
 struct Measurement {
     unit: &'static str,
     value: Option<f64>,
-    target: Option<f64>,
+    /// A matching value from another release is a different observation.
+    target: Option<(f64, String)>,
 }
 
 struct Study {
@@ -282,13 +283,13 @@ impl Selection {
             traffic_tradeoffs.include(seed, &b, &a);
             for (key, before) in b.measures {
                 let after = &a.measures[&key];
-                for target in [before.target, after.target].into_iter().flatten() {
-                    if targets
-                        .insert(key.clone(), target)
-                        .is_some_and(|v| v != target)
-                    {
+                for target in [before.target.as_ref(), after.target.as_ref()]
+                    .into_iter()
+                    .flatten()
+                {
+                    if targets.entry(key.clone()).or_insert_with(|| target.clone()) != target {
                         return Err(problem(format!(
-                            "Seed {seed}. The observed target changed for {key}."
+                            "Seed {seed}. The observed target or its source year changed for {key}."
                         )));
                     }
                 }
@@ -345,6 +346,7 @@ impl Selection {
                 .collect(),
             notes: vec![
                 "Each pair compares the final adjusted run with a separate borrowed run at the same seed. The adjustment procedure refits its constants for each seed.",
+                "This report covers the selected folders. It cannot detect an omitted seed if both runs were left out. Compare this list with the study plan.",
                 "Change is adjusted minus borrowed. Each seed has equal weight. SD is the sample standard deviation of the paired changes. The observed range is descriptive. It does not quantify forecast, parameter or sampling uncertainty.",
                 "A missing value suppresses the aggregate for that measure. Failed or uncertain convergence remains visible and can confound a difference. Do not drop unfavorable pairs.",
                 "Target gaps are absolute differences in percentage points for shares and absolute relative percent for internal work distance. A positive change in a gap means a worse fit.",

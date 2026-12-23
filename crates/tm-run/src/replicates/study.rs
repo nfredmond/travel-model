@@ -103,6 +103,50 @@ impl Verified<'_> {
 
 type Measures = BTreeMap<String, Measurement>;
 
+#[test]
+fn missing_transit_group_needs_a_complete_inventory_to_establish_zero() {
+    use serde_json::json;
+    let share = |summary: &Value| {
+        let mut m = Measures::new();
+        outcomes(summary, &mut m);
+        m["transit_share_pct"].value
+    };
+    let zero = json!({"totals":{"person_trips":100}, "mode_shares":{
+        "person_trips":{"drive_alone":0.9,"walk":0.1},
+        "person_trips_by_mode":{"DRIVEALONEFREE":90,"WALK":10}}});
+    assert_eq!(share(&zero), Some(0.));
+    for invalid in [
+        Value::Null,
+        json!({}),
+        json!({"WALK":99}),
+        json!({"WALK":101}),
+        json!({"WALK":101,"BIKE":-1}),
+        json!({"WALK":99,"WALK_LOC":1}),
+        json!({"DRIVE_LOC":100}),
+        json!({"":100}),
+        json!({"WALK":"100"}),
+    ] {
+        let mut broken = zero.clone();
+        broken["mode_shares"]["person_trips_by_mode"] = invalid;
+        assert_eq!(share(&broken), None, "{broken}");
+    }
+    for total in [Value::Null, json!(0), json!(-1)] {
+        let mut broken = zero.clone();
+        broken["totals"]["person_trips"] = total;
+        assert_eq!(share(&broken), None);
+    }
+    for inconsistent in [
+        json!(null),
+        json!({"drive_alone":0.9, "transit":null}),
+        json!({"drive_alone":1.0}),
+        json!({"drive_alone":0.9,"walk":0.1,"transit":0.02}),
+    ] {
+        let mut broken = zero.clone();
+        broken["mode_shares"]["person_trips"] = inconsistent;
+        assert_eq!(share(&broken), None, "{broken}");
+    }
+}
+
 fn outcomes(summary: &Value, measures: &mut Measures) {
     let totals = &summary["totals"];
     for (key, unit) in [
@@ -127,9 +171,7 @@ fn outcomes(summary: &Value, measures: &mut Measures) {
             },
         );
     }
-    let share = summary["mode_shares"]["person_trips"]["transit"]
-        .as_f64()
-        .filter(|v| (0.0..=1.0).contains(v));
+    let share = crate::outputs::transit_share(summary);
     measures.insert(
         "transit_share_pct".into(),
         Measurement {
@@ -140,14 +182,21 @@ fn outcomes(summary: &Value, measures: &mut Measures) {
     );
 }
 
-fn target_gaps(check: &Comparisons, adj: &Value, measures: &mut Measures) {
+fn target_gaps(check: &Comparisons, adj: &Value, measures: &mut Measures) -> Result<()> {
     let mut m = adjust::Measures::default();
+    let mut sources = BTreeMap::new();
     for comparison in &check.comparisons {
         match comparison.key.as_str() {
             "vehicles_available" => m.auto = adjust::auto_shares(comparison).unwrap_or_default(),
             "commute_mode" => m.mode = adjust::mode_shares(comparison).unwrap_or_default(),
             "commute_distance" => m.distance = adjust::distance_means(comparison).ok(),
-            _ => (),
+            _ => continue,
+        }
+        if sources
+            .insert(comparison.key.as_str(), adjust::dated_target(comparison))
+            .is_some()
+        {
+            return Err(problem("The study has duplicate target comparisons."));
         }
     }
     let fit = adjust::fit::assess(&m);
@@ -155,11 +204,16 @@ fn target_gaps(check: &Comparisons, adj: &Value, measures: &mut Measures) {
     // after the fit. Use a gap only when the original pair agrees.
     let original = adjust::fit::from_saved_summary(adj);
     for (i, row) in fit.rows.iter().enumerate() {
-        let comparable = adj.is_null()
-            || original.as_ref().is_some_and(|f| {
-                let prior = &f.final_loop.rows[i];
-                prior.difference.is_some() && prior.target == row.target && prior.model == row.model
-            });
+        let source = sources.get(row.group).and_then(|s| s.as_deref());
+        let comparable = source.is_some()
+            && (adj.is_null()
+                || (adjust::saved_source(adj, row.group) == source
+                    && original.as_ref().is_some_and(|f| {
+                        let prior = &f.final_loop.rows[i];
+                        prior.difference.is_some()
+                            && prior.target == row.target
+                            && prior.model == row.model
+                    })));
         let unit = if row.group == "commute_distance" {
             "percent"
         } else {
@@ -169,11 +223,12 @@ fn target_gaps(check: &Comparisons, adj: &Value, measures: &mut Measures) {
             format!("gap.{}.{}", row.group, row.key),
             Measurement {
                 unit,
-                target: row.target,
+                target: row.target.zip(source.map(str::to_owned)),
                 value: row.difference.filter(|_| comparable).map(f64::abs),
             },
         );
     }
+    Ok(())
 }
 
 fn traffic_frame(check: &mut Comparisons, measures: &mut Measures) -> Result<(String, usize)> {
@@ -274,7 +329,7 @@ pub(super) fn read(path: &Path) -> Result<Study> {
     let mut check: Comparisons = files.read("reality_check.json")?;
     let mut measures = BTreeMap::new();
     outcomes(&summary, &mut measures);
-    target_gaps(&check, adj, &mut measures);
+    target_gaps(&check, adj, &mut measures)?;
     let (hpms_frame, hpms_n) = traffic_frame(&mut check, &mut measures)?;
     let frame = Frame {
         build,

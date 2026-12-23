@@ -86,6 +86,39 @@ pub const GROUPS: [&str; 6] = [
     "ride_hail",
 ];
 
+/// The saved mode tables are sparse. A missing transit group means zero
+/// only when the detailed person trips account for the full denominator
+/// and reproduce the reported groups. Rebuild in the writer's mode order.
+pub fn transit_share(summary: &serde_json::Value) -> Option<f64> {
+    let total = summary["totals"]["person_trips"].as_f64()?;
+    if !total.is_finite() || total <= 0. || total.fract() != 0. {
+        return None;
+    }
+    let modes = &summary["mode_shares"];
+    let counts = modes["person_trips_by_mode"].as_object()?;
+    let saved = modes["person_trips"].as_object()?;
+    let mut sum = 0.;
+    let mut rebuilt = BTreeMap::new();
+    for (mode, count) in counts.iter().collect::<BTreeMap<_, _>>() {
+        let group = mode_group(mode);
+        let n = count.as_f64()?;
+        if group == "other" || !n.is_finite() || n < 0. || n.fract() != 0. {
+            return None;
+        }
+        sum += n;
+        *rebuilt.entry(group).or_insert(0.) += n / total;
+    }
+    if sum != total
+        || saved.len() != rebuilt.len()
+        || rebuilt
+            .iter()
+            .any(|(group, n)| saved.get(*group).and_then(|v| v.as_f64()) != Some(*n))
+    {
+        return None;
+    }
+    Some(rebuilt.get("transit").copied().unwrap_or(0.))
+}
+
 /// Vehicles per person trip by mode (the pack's trip-matrix occupancies).
 pub(crate) fn vehicles_per_trip(mode: &str) -> f64 {
     match mode {

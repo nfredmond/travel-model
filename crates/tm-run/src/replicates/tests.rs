@@ -30,7 +30,7 @@ fn study(seed: u64, adjusted: bool, value: Option<f64>) -> Study {
             Measurement {
                 unit: "percentage points",
                 value,
-                target: Some(5.),
+                target: Some((5., "ACS 2024".into())),
             },
         )]),
     }
@@ -162,7 +162,7 @@ fn reject_duplicate_missing_unpaired_or_changed_conditions() {
         .measures
         .get_mut("gap")
         .unwrap()
-        .target = Some(4.);
+        .target = Some((4., "ACS 2024".into()));
     assert!(
         changed
             .finish()

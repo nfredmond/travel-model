@@ -9,10 +9,12 @@ import hashlib
 import json
 import math
 import statistics as stats
+from collections import Counter
 from pathlib import Path
 
+from audit_comparison import TARGETS, check_targets, observed_targets
 from audit_counts import digest, measure
-from audit_region import check_manifest, read_json, require
+from audit_region import check_manifest, mode_group, read_json, require
 
 
 class SavedNumber(str):
@@ -106,8 +108,30 @@ def traffic(check):
     }
 
 
-def values(run, summary, report):
-    check = read_json(run / "reality_check.json")
+def transit_percent(summary):
+    """Independently count transit trips before dividing by all person trips."""
+    def count(x):
+        return type(x) in (int, float) and math.isfinite(x) and x >= 0 and x == int(x)
+
+    n = summary["totals"].get("person_trips")
+    modes = summary.get("mode_shares") or {}
+    trips = modes.get("person_trips_by_mode")
+    shares = modes.get("person_trips")
+    require(count(n) and n > 0, "No positive person trip count")
+    require(isinstance(trips, dict) and isinstance(shares, dict), "Missing mode inventory")
+    totals = Counter()
+    for mode, value in trips.items():
+        require(count(value), f"Invalid person trips for {mode}")
+        totals[mode_group(mode)] += int(value)
+    require(sum(totals.values()) == n and totals.keys() == shares.keys(),
+            "Incomplete person trip inventory")
+    for group, value in totals.items():
+        require(type(shares[group]) in (int, float), f"Missing share for {group}")
+        measure(shares[group], value / n, f"Mode share for {group}")
+    return 100 * totals["transit"] / n
+
+
+def values(check, summary, report):
     n, data = traffic(check)
     require(report["hpms_compared_sections"] == n, "Different section coverage")
     data.update(target_gaps(check))
@@ -115,7 +139,7 @@ def values(run, summary, report):
                 "vehicle_miles_daily_assigned_inside_region",
                 "vehicle_miles_daily_assigned_inside_region_residents"):
         data[key] = summary["totals"][key]
-    data["transit_share_pct"] = 100 * summary["mode_shares"]["person_trips"]["transit"]
+    data["transit_share_pct"] = transit_percent(summary)
     return data
 
 
@@ -147,6 +171,7 @@ def audit(report, folders):
     require(report["schema"] == "travel-model.adjustment-pairs.v1", "Unknown paired report")
     paired = {p["seed"]: p for p in report["pairs"]}
     cases = {}
+    common_targets = None
     for run in folders:
         results = check_manifest(run)
         settings = read_json(run / "run.json")
@@ -163,11 +188,21 @@ def audit(report, folders):
                 and report["network_sha256"] == digest(run / "inputs/network_links.csv"),
                 "Report describes a different study")
         summary = read_json(run / "summary.json")
+        comparison = read_json(run / "reality_check.json")
+        frame = observed_targets(comparison)
+        require(frame.keys() == TARGETS.keys() and all(frame.values()),
+                f"Incomplete target observations for seed {seed}")
+        if common_targets is None:
+            common_targets = frame
+        require(frame == common_targets, f"Different target dates or values for seed {seed}")
+        if role == "adjusted":
+            confirmed = check_targets(summary["constant_adjustment"], comparison, summary["reality_check"])
+            require(confirmed == len(TARGETS), f"Unconfirmed adjustment targets for seed {seed}")
         identity = dict(model_status=settings["model_status"], results_sha256=results,
                         manifest_sha256=digest(run / "manifest.json"))
         for k in ("converged", "assignment_converged", "feedback_stable"):
             identity[k] = summary["convergence"].get(k)
-        cases[seed, role] = identity, values(run, summary, report)
+        cases[seed, role] = identity, values(comparison, summary, report)
     seeds = [str(i) for i in sorted({k[0] for k in cases})]
     require(len(seeds) >= 2 and len(cases) == 2 * len(seeds), "Incomplete input pairs")
     require(seeds == [p["seed"] for p in report["pairs"]], "Missing, reordered or unexpected seeds")

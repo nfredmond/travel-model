@@ -135,7 +135,7 @@ Use the [comparison audit](audit_comparison.py) to verify the original inventory
 python -B reference/audit_comparison.py $run $comparison --expect-receipt $recordedHash --cache $comparisonCache
 ```
 
-With no trusted hash, the audit checks consistency only. With no cache, it checks the saved inventory file but cannot confirm the source bytes. An earlier run can match a later receipt and still lack working checksums at the original date. Inspect `working_files_verified_at_original_run`. A value of `false` means the reconstruction remains unverified. The audit requires the working files and the 0.1.0 or later results signature format. It does not recompute the transportation comparisons.
+With no trusted hash, the audit checks consistency only. With no cache, it checks the saved inventory file but cannot confirm the source bytes. An earlier run can match a later receipt and still lack working checksums at the original date. Inspect `working_files_verified_at_original_run`. A value of `false` means the reconstruction remains unverified. The audit requires the working files and the 0.1.0 or later results signature format. For an adjusted study, `confirmed_target_groups` counts the labels in the report and digest that match the original dated source and first-pass observations. The audit reconstructs the five rescaled mode targets. It rejects a revised observation labeled as fitted. It does not recreate the transportation comparisons from raw source files.
 
 ### Audit a local count report
 
@@ -152,7 +152,7 @@ Supply `--calibration FILE.geojson` or `--holdout FILE.geojson` to check a role-
 
 ### Audit repeated seeds and unexplained zeros
 
-Use the complete list of study folders in the signed-off experiment, including both settings for each seed. The [paired check](audit_pairs.py) requires complete measurements. It checks the common input hashes, original settings, source inventory, HPMS coverage, every pair and summary, and the seeds showing opposite changes in mileage and section error. It rebuilds data fingerprints from the saved JSON and preserves the spelling of floating-point numbers. A missing result needs review. Do not remove a seed to make the check pass.
+Use the complete list of study folders in the signed-off experiment, including both settings for each seed. The [paired check](audit_pairs.py) requires complete measurements. It checks the common input hashes, original settings, source inventory, observed values and vintages, original target labels, HPMS coverage, every pair and summary, and the seeds showing opposite changes in mileage and section error. It rebuilds data fingerprints from the saved JSON and preserves the spelling of floating-point numbers. A missing result needs review. Do not remove a seed to make the check pass.
 
 ```powershell
 python -B reference/audit_pairs.py pairs.json runs/a1 runs/b1 runs/a2 runs/b2

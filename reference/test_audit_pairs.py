@@ -7,10 +7,53 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from audit_pairs import SavedNumber, check_inputs, check_metric, signature, traffic
+from audit_pairs import SavedNumber, check_inputs, check_metric, signature, target_gaps, traffic, values
 
 
 class PairAuditTests(unittest.TestCase):
+    @staticmethod
+    def example():
+        def comparison(key, table, columns, rows):
+            data = [dict(key=name, cells=[dict(number=a), dict(number=b)])
+                    for name, a, b in rows]
+            return dict(key=key, tables=[dict(key=table, columns=[dict(key=c) for c in columns],
+                                              rows=data)])
+
+        return dict(comparisons=[
+            comparison("vehicles_available", "region", ("model_households", "acs_households"),
+                       [(k, 20, 20) for k in ("0", "1", "2", "3", "4+")]),
+            comparison("commute_mode", "region", ("model_workers", "acs_workers"),
+                       [("drove_alone", 70, 65), ("carpool", 15, 15), ("transit", 0, 5),
+                        ("walk", 10, 10), ("bicycle", 5, 5), ("taxi", 20, 10)]),
+            comparison("commute_distance", "measures", ("model", "lodes"),
+                       [("mean_straight", 9, 10)]),
+        ], traffic_detail=dict(count_sections=[dict(aadt=100, model_volume=112, length_mi=1,
+                                                   matched_length_mi=1, direct_model_input=False)]))
+
+    def test_reconstruct_all_gaps_and_a_real_zero_from_mode_counts(self):
+        check = self.example()
+        gaps = target_gaps(check)
+        self.assertEqual(len(gaps), 11)
+        self.assertEqual(gaps["gap.commute_mode.transit"], 5)
+        self.assertEqual(gaps["gap.commute_distance.mean_straight"], 10)
+        summary = dict(totals=dict(person_trips=100, trips_per_person=2, average_trip_miles=3,
+                                   road_demand_vehicle_trips_daily=70,
+                                   vehicle_miles_daily_assigned_inside_region=210,
+                                   vehicle_miles_daily_assigned_inside_region_residents=190))
+        report = dict(hpms_compared_sections=1)
+        summary["mode_shares"] = dict(person_trips={"walk": .99, "transit": .01},
+                                      person_trips_by_mode={"WALK": 99, "DRIVE_LOC": 1})
+        before = values(check, summary, report)
+        summary["mode_shares"] = dict(person_trips={"walk": 1}, person_trips_by_mode={"WALK": 100})
+        after = values(check, summary, report)
+        self.assertEqual(len(after), 19)
+        self.assertEqual(after["transit_share_pct"] - before["transit_share_pct"], -1)
+        for counts in [None, {}, {"WALK": 99}, {"WALK": 101, "BIKE": -1},
+                       {"WALK": 99, "WALK_LOC": 1}, {"UNKNOWN": 100}, {"BIKE": 100}]:
+            summary["mode_shares"]["person_trips_by_mode"] = counts
+            with self.subTest(counts=counts), self.assertRaises(ValueError):
+                values(check, summary, report)
+
     def test_wrong_evidence_can_leave_every_reported_mean_unchanged(self):
         compact = '{"tolerance":1e-7,"label":"École \\"A\\""}'
         self.assertEqual(signature(json.loads(compact, parse_float=SavedNumber)),
