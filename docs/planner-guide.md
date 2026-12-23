@@ -86,7 +86,7 @@ Select **See the results**. The app checks the files when it opens the run. In *
 
 The following review order helps distinguish a model problem from a data gap.
 
-1. **Overview and Notices.** Confirm the counties, seed, households, jobs, stops and boundary assumptions. Look for missing feeds, disconnected areas, fallback inputs and warnings. A lack of modeled transit trips can reflect schedule coverage.
+1. **Overview and Notices.** Confirm the counties, seed, households, jobs, stops and boundary assumptions. Look for missing feeds, disconnected areas, fallback inputs and warnings. [Check the gateways against a map](local-evaluation.md#boundary-demand). A lack of modeled transit trips can reflect schedule coverage.
 2. **Charts.** Inspect the convergence history. The standard loop starts with a 25 percent household sample, then runs the full population. It compares two full iterations. Both aggregate changes in assigned traffic and road travel times must be below 2 percent, and all five period assignments must meet their gap targets. The standard run stops by the fourth iteration even if it has not converged. Check that status before interpreting totals.
 3. **Maps.** Choose a road measure and select a link. Use **Period** to compare the morning and afternoon peaks on that link. The table beside the map shows the same link across the day. Zone measures describe the full day or the underlying population and jobs.
 4. **Reality check.** Review the observation year, geography, unit, sample size and coverage. Search the route table and choose **Show link** to see an example on the map. A route total may cover several sections. The example link represents one part of that route.

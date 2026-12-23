@@ -30,6 +30,12 @@ The resident model locates work inside the region. It later changes the trips lo
 
 ### Boundary demand
 
+**Check the gateways against a map first.** A [known defect](milestone.md#known-defect) can add a false gateway or drop a real one where a divided highway crosses the boundary more than once.
+
+1. Open `results/external_stations.csv`. Find each freeway and expressway station on the map. If the road returns to the region within about 2 kilometers, the station can be false.
+2. In **Notices**, look for crossings that "are not stations because their road leaves the region and comes back." Find each named road on the map. If it continues away from the region, the model dropped a real gateway and its outside traffic.
+3. Do not rely on traffic near a suspect station. Matching the adjustment targets does not rule out either error.
+
 In **Reality check**, expand **Boundary trip estimates and count inputs**. A through trip starts and ends outside the region and crosses the modeled boundary twice. A commuter, nonwork driver or truck with one end inside contributes one crossing. The station inputs mix counts and estimates. The trip figures describe selected components of demand in the last iteration. They are neither observed weekday movements nor a breakdown of miles on a particular road.
 
 Expand **How the model paired through traffic**. The target is the assumed number of through vehicles at each station per day. Each trip uses two stations. In a fictional example, one station has a target of 300 and its only eligible partner has a target of 100. The pair can carry at most 100 through trips. That accounts for 200 of 400 targeted crossings. The other 200 crossings stay available for other traffic. They are not an observation of 200 missing trips.
