@@ -30,13 +30,14 @@ The resident model locates work inside the region. It later changes the trips lo
 
 ### Boundary demand
 
-**Check the gateways against a map first.** A [known defect](milestone.md#known-defect) can add a false gateway or drop a real one where a road crosses the boundary more than once. It can affect any road class, including an Interstate.
+**Check the gateways against a map first.** Version 0.1.0 can add a false gateway or drop a real one where a road crosses the boundary more than once. It can affect any road class, including an Interstate. The development version [corrects this rule](milestone.md#gateway-correction). The check is still needed there because the map data ends about 5 kilometers past the county line.
 
 1. On a map, list the main roads that cross the region's boundary. Mark each one that crosses more than once, even if the crossings are far apart.
 2. Look for each road in `results/external_stations.csv`. Use its road name and coordinates. Do not filter by `class`, which can come from the traffic count.
-3. If a road leads away from the region and has no station where it finally leaves, the model dropped a real gateway. Also read the notes in **Notices** for roads that "are not stations because their road leaves the region and comes back." A road can come back briefly and still lead away. Check whether the outside stretch meets a main road or serves a community.
+3. If a road leads away from the region and has no station where it finally leaves, the model dropped a real gateway. In **Notices**, read the entry about roads that leave and come back. Check whether the outside stretch meets another road that leads away or serves a community. The development version gives a gateway there only to freeways, expressways and principal arterials.
 4. If a road only leaves and returns, with nothing outside that adds traffic, its station is false. Check unnamed roads too.
-5. Do not rely on traffic near a wrong or missing station. Matching the adjustment targets does not rule out either error.
+5. Read any notice that counts at a station differ by half or more. Confirm the right count with the agency that publishes it.
+6. Do not rely on traffic near a wrong or missing station. Matching the adjustment targets does not rule out either error.
 
 In **Reality check**, expand **Boundary trip estimates and count inputs**. A through trip starts and ends outside the region and crosses the modeled boundary twice. A commuter, nonwork driver or truck with one end inside contributes one crossing. The station inputs mix counts and estimates. The trip figures describe selected components of demand in the last iteration. They are neither observed weekday movements nor a breakdown of miles on a particular road.
 

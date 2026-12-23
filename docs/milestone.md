@@ -48,32 +48,55 @@ The engine, desktop and website have separate checks. Development studies used i
 
 - The [package checks](distribution.md#candidate-verification) matched 273 files in each local Windows x64 payload. The portable ZIP contained 12,267,615 bytes, setup EXE 10,309,001 and MSI 14,069,094. The app self-test verified the version, identifier, ledger and engine identity. The checks found license text for 287 Rust crates and 25 JavaScript packages. The controls rejected all 36 deliberate defects. The packages are unsigned. Sizes and checksums can change on rebuild.
 - Local verification extracted the installers without installing them. The separate disposable Windows job is designed to test installation, same-family upgrade and removal. It has not yet run on this revision. Its profile markers test retention. The saved-study check above verifies actual study compatibility.
-- The website tests exercise download links, claims, map controls and failure recovery. A protected preview on the existing Vercel project was checked at 1,440, 390 and 320 CSS pixels. The preview used the tracked release images and screenshot. The existing release page, assets and checksum list were checked. Production, the public release and access controls remain unchanged.
+- The website tests exercise download links, claims, map controls and failure recovery. A protected preview on the existing Vercel project was checked at 1,440, 390 and 320 CSS pixels. The preview used the tracked release images and screenshot. The existing release page, assets and checksum list were checked. The live site and the 0.1.0 release notes changed only to add the gateway warning. The release files and access controls are unchanged.
 
-## Known defect
+## Gateway correction
 
-**The model can add a false gateway or drop a real one where a road crosses the region's boundary more than once.** Either error can occur on any road class the model uses for gateways. The road does not have to be divided.
+**This version corrects the gateway rule. The 0.1.0 download still has the error.** In 0.1.0, the model could add a false gateway or drop a real one where a road crossed the region's boundary more than once. Every road class that can have a gateway was affected.
 
-The model joins crossings of the same road within 2 kilometers into one station. It then follows the road outside by name or number. If it reaches another crossing, it usually decides that the road only leaves and comes back, and removes the stations. It does not test whether the road, or a main road it meets, leads away.
+The model now follows each road outside the region from the place where it crosses. If the road leads away, the crossing stays a gateway. If the road comes back, it does not. A freeway, expressway or principal arterial that leaves from a stretch outside gets its own gateway there, unless it already has one at the county line. Tests on fictional networks cover 15 groups of cases. Each runs on five road classes with six different numberings of the map data.
 
-| Error | Known cases |
-| --- | --- |
-| Real gateway dropped | Any class, when the road returns more than 2 kilometers from where it left and also leads away. An arterial or collector whose two directions merge outside and continue. An undivided arterial or collector that leaves, returns and leaves for good. That last result depends on how the map data number the road's points. |
-| False gateway kept | A divided freeway or expressway that returns within 2 kilometers. Any road without a name or number, or with a different one outside. A short loop whose crossings share one point outside. |
+**Washington County, Vermont.** Two complete runs used the same files, seed and settings. Only the engine changed. Both converged.
 
-A dropped gateway removes its commuters, trucks, nonwork and through trips. A false gateway adds outside trips that do not exist. Trips that start or end at another gateway cannot pass it, including commuters and trucks. Some use nearby ramps instead, and the model does not count ramps that cross the boundary. The run notice says that a removed road "leaves the region and comes back." Treat that as an inference.
+| Measure | Old rule | Corrected rule |
+| --- | ---: | ---: |
+| Gateways | 23 | 24 |
+| Interstate 89 gateway at the southern edge | Missing | 18,284 vehicles a day, from its own count |
+| Through trips a day | 923 | 13,021 |
+| Miles driven on counted roads, against counts | -6.6% | +2.9% |
+| Percent RMSE on the same sections | 73.5 | 71.8 |
+| Miles driven on Interstate 89, against counts | +3.9% | +38.1% |
 
-**The published Washington County, Vermont example is affected.** On December 23, a rerun of that county with the current engine removed both southern gateways on Interstate 89, although the road continues south. The 0.1.0 engine, rebuilt from its release tag, removed the same two gateways on the same data. Both checks used two iterations, and the original run folder was not available. Treat the published traffic map and the -6.6% comparison as affected. The other two published studies have not been checked for this defect. A completed regional study elsewhere found a false freeway gateway.
+The old rule reproduces the published -6.6%. That result therefore included the missing gateway. The overall comparison is now closer, and Interstate 89 is too busy. The model estimates commuting and through traffic separately. At the southern gateway the two add up to more than the count. The missing gateway had hidden this.
 
-Small test networks reproduced the cases in the table, except a road that changes its name. That case follows from the code. The fitted targets can all pass with either error present. Until it is fixed, follow the [gateway check](local-evaluation.md#boundary-demand) for every study.
+**Road counts on separate bridges.** The model looked only 60 meters away for the other side of a divided road. Freeways on separate bridges or with wide medians lost their counts, and their gateways used a typical value instead. The search now extends to 300 meters for a road with the same number or name. In Washington County, matched freeway sections rose from 314 to all 331. Assigned volumes did not change. The run warns when counts on a gateway's route differ by half or more within 1,000 meters.
+
+**Sullivan County, NH and Windsor County, VT.** Two complete runs compared the earlier engine with both corrections together. Both converged. The corrected rule restored the northern gateway on New Hampshire Route 10A, with a count of 12,491 vehicles a day. Matched freeway sections rose from 783 to all 942, so the later comparison covers more road.
+
+| Measure | Earlier engine | Both corrections |
+| --- | ---: | ---: |
+| Miles driven on counted roads, against counts | +19.6% | +20.1% |
+| Percent RMSE | 104 | 108 |
+
+Agreement with counts did not improve here. A correct boundary does not make the borrowed travel behavior fit the region.
+
+**Remaining limits**
+
+- The map data ends about 5 kilometers past the county line. A road that returns farther out counts as leading away.
+- A road that changes its name counts as returning only within 2 kilometers.
+- A smaller road that leaves from an outside stretch gets no gateway. A notice names each road that leaves and returns.
+- Ramps that cross the boundary beside a gateway carry traffic that the model does not count there.
+- Only these two study areas have complete before and after runs. In 13 others, only the gateway lists were compared. Those lists showed both restored and removed gateways.
+
+Keep using the [gateway check](local-evaluation.md#boundary-demand) for every study.
 
 ## Independent review
 
-Three review rounds ended without approval. In the last round, one reviewer approved and two requested changes. Both requests concerned the description of this defect and the instructions for planners. The text above and the gateway check were corrected afterward. The reviewers have not seen the corrections. One of the four planned reviewers was unavailable for the last two rounds.
+Three review rounds on the earlier engine ended without approval. In the last round, one reviewer approved and two requested changes. Both requests concerned the description of this defect and the instructions for planners. The text and the gateway check were corrected afterward. The reviewers have not seen those corrections or the new gateway rule. One of the four planned reviewers was unavailable for the last two rounds.
 
 ## Next decisions
 
-1. Fix the station rule first. Use the [acceptance cases](roadmap.md#03-proposal-road-changes-and-boundary-tests) on every eligible road class. Rerun one regional pair and the Washington County example with only that change. A warning for the public website and the 0.1.0 release page is drafted and waits for the owner's approval.
+1. Review the changed engine independently. Then examine why commuting and through traffic together exceed the count on Interstate 89. The public website and the 0.1.0 release page have carried a warning about the old rule since December 23.
 2. Before publishing, verify the exact revision, both Windows installer paths, accessibility and the download experience. Confirm the [distribution checklist](distribution.md) and any outstanding independent review objections. Keep the earlier download available.
 3. For a local application, decide whether the observation set is suitable. Exclude direct and indirect calibration inputs before claiming any independent test. Resolve unrealistic route access, missing markets and large directional errors before fitting more terms.
 4. The proposed experiment after that is a reversible one-direction road closure with fixed coefficients, an unmodified control, a disconnected case and a measured detour. Follow the [acceptance tests](roadmap.md). No project impact, induced demand, safety or policy forecast has been demonstrated.

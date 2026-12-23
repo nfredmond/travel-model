@@ -28,18 +28,7 @@ Use the [development record](milestone.md) to distinguish completed tests from p
 
 ## 0.3 proposal. Road changes and boundary tests
 
-**First correction.** Correct the station rule so that it neither adds false gateways nor drops real ones. Follow each direction of travel before joining crossings. Test whether the outside stretch leads away before removing a station. Pass these cases on every eligible road class, with the same result under different node numbers:
-
-- A full return, within and beyond 2 kilometers.
-- Two directions that merge outside and continue.
-- A return beyond 2 kilometers that meets a main road leading away.
-- A road that leaves, returns and leaves for good, divided and undivided.
-- A road without a name or number, and one that changes its name outside.
-- Two crossings that share one point outside.
-- A turnaround beyond a true gateway, and a road that weaves along the county line.
-- Ramps that cross the boundary beside a station.
-
-See the [known defect](milestone.md#known-defect).
+**First correction, done in development.** The station rule now follows each road outside the region before it removes a gateway. The acceptance cases pass on every eligible road class with different node numbers. See the [results and limits](milestone.md#gateway-correction). Next, examine the excess traffic on Interstate 89 in Washington County.
 
 **Decision.** Can the model identify a credible rerouting response to a closure? A closure provides an observable test. A prohibited movement must carry zero vehicles, displaced travel must be accounted for and an unaffected control should remain unchanged when its costs and demand stay fixed.
 

@@ -61,13 +61,12 @@ using any estimate in a transportation decision.
 
 6. Check local evidence
 
-   Compare the boundary stations with a map. Where a road crosses the
-   boundary more than once, this preview can add a false gateway or
-   drop a real one, even on an Interstate. The stations are listed in
+   Compare the boundary stations with a map. They are listed in
    results\external_stations.csv. Every main road that leads away from
-   the region should have one. Read any notice that a road leaves the
-   region and comes back. The road, or a main road it meets outside,
-   may still lead away. If so, traffic is missing there.
+   the region should have one. Notices names each road that leaves the
+   region and comes back. A smaller road that leads away from that
+   outside stretch has no station, so its traffic is missing.
+   Read any notice that the counts at a station disagree.
 
    Check the job flows across the boundary in Reality check. If you
    adjusted constants, read the final fit after traffic feedback.
