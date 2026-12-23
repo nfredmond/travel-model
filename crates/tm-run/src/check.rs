@@ -541,7 +541,7 @@ impl ModelSide {
         }
         let mut links = links_from_roadnet(p.network, &[]);
         for (l, (m, link)) in links.iter_mut().zip(&p.network.car.links).enumerate() {
-            m.assignable = link.core || p.usable_edge_links.binary_search(&link.id).is_ok();
+            m.assignable = crate::external::assignable(link, p.usable_edge_links);
             let (mut ab, mut ba) = (0.0, 0.0);
             for v in p.volumes {
                 ab += v.total_ab(l);

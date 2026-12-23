@@ -392,6 +392,12 @@ fn edge_stubs_are_usable_once_a_station_joins_them() {
     let end = net.car.links[1].b_node;
     assert_eq!(usable_links(&net, &[first]), vec![true, false]);
     assert_eq!(usable_links(&net, &[first, end]), vec![true, true]);
+    net.car.links[1].core = false;
+    let extra = [net.car.links[1].id];
+    assert!(assignable(&net.car.links[0], &[]));
+    assert!(!assignable(&net.car.links[1], &[]));
+    assert!(!assignable(&net.car.links[1], &[net.car.links[0].id]));
+    assert!(assignable(&net.car.links[1], &extra));
 }
 
 pub(super) fn toy_network() -> tm_roadnet::RoadNetwork {

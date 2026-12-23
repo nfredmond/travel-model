@@ -190,6 +190,30 @@ fn cancellation_in_the_total_does_not_hide_directional_errors() {
 }
 
 #[test]
+fn a_loaded_station_approach_cannot_be_excluded_as_disconnected() {
+    let (root, _) = study("edge");
+    let file = root.join("results/link_volumes.csv");
+    let original = std::fs::read_to_string(&file).unwrap();
+    let requested = BTreeSet::from([3]);
+    let changed = original.replace("collector,true,true,80,,80", "collector,true,false,80,,80");
+    assert_ne!(original, changed);
+    write_file(&file, &changed).unwrap();
+    let error = read_roads(&file, &requested).unwrap_err();
+    assert!(
+        error.to_string().contains("Link 3 carries traffic"),
+        "{error}"
+    );
+    write_file(&file, &original).unwrap();
+    let report = review(
+        &root,
+        &["Ramp,City,2025-01-14,24,west,,calibration,33,3,3,4,AB,100"],
+    );
+    assert_eq!(report.matched, 1);
+    assert_eq!(report.rows[0].modeled, Some(80.));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn keep_mismatches_and_suppress_incomplete_screenlines() {
     let (root, _) = study("coverage");
     let other = "Z,State,2025-01-14,24,west,Creek,holdout,99,9,6,7,AB,900";

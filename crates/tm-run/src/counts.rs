@@ -106,6 +106,11 @@ fn read_roads(path: &Path, requested: &BTreeSet<i64>) -> Result<BTreeMap<i64, Ro
         if !requested.contains(&id) {
             continue;
         }
+        if road.assignable == Some(false) && road.daily_total > 0.0 {
+            return Err(usage(format!(
+                "Link {id} carries traffic but the saved road table marks it outside the assignment network. Keep the original study and run a new baseline with the corrected engine."
+            )));
+        }
         if road.two_way != road.daily_ba.is_some()
             || [
                 road.daily_ab,

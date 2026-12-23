@@ -660,6 +660,10 @@ struct LinkFigures {
 fn link_files(ctx: &RunContext<'_>, st: &RegionState) -> Result<LinkFigures> {
     let status = ctx.model_status.clone();
     let net = st.network();
+    let edge_links = st
+        .external
+        .as_ref()
+        .map_or(&[][..], |e| e.usable_edge_links.as_slice());
     let fb = st.feedback.as_ref().expect("the loop ran");
     let n = net.car.links.len();
     let times = crate::assign::period_link_times(net, &fb.volumes)
@@ -739,6 +743,7 @@ fn link_files(ctx: &RunContext<'_>, st: &RegionState) -> Result<LinkFigures> {
     let mut lane_mi = 0.0;
     let mut period_max = vec![0.0f64; PERIODS.len()];
     for (l, link) in net.car.links.iter().enumerate() {
+        let assignable = crate::external::assignable(link, edge_links);
         let ab = &link.ab;
         let ba = link.ba.as_ref();
         let mut row: Vec<String> = vec![
@@ -752,7 +757,7 @@ fn link_files(ctx: &RunContext<'_>, st: &RegionState) -> Result<LinkFigures> {
             link.highway.clone(),
             link.length_mi.to_string(),
             link.inside_region.to_string(),
-            link.core.to_string(),
+            assignable.to_string(),
             link.area_type.label().into(),
             ab.lanes.to_string(),
             ba.map(|d| d.lanes.to_string()).unwrap_or_default(),
@@ -821,6 +826,15 @@ fn link_files(ctx: &RunContext<'_>, st: &RegionState) -> Result<LinkFigures> {
             row.push(c.to_string());
         }
         let total = dab + dba;
+        if !assignable && total > 0.0 {
+            return Err(RunError::stage(
+                Stage::WriteOutputs,
+                format!(
+                    "Link {} carried {total} vehicles but is marked outside the assignment network.",
+                    link.id
+                ),
+            ));
+        }
         row.push(dab.to_string());
         row.push(if ba.is_some() {
             dba.to_string()
@@ -846,7 +860,7 @@ fn link_files(ctx: &RunContext<'_>, st: &RegionState) -> Result<LinkFigures> {
             "inside_region".into(),
             serde_json::json!(link.inside_region),
         );
-        props.insert("assignable".into(), serde_json::json!(link.core));
+        props.insert("assignable".into(), serde_json::json!(assignable));
         props.insert("osm_way_ids".into(), serde_json::json!(link.osm_way_ids));
         props.insert(
             "name".into(),
@@ -1339,6 +1353,7 @@ pub(crate) fn commute_summary(e: &crate::external::ExternalSetup) -> serde_json:
         "resident_jobs_inside": lodes.live_and_work_inside.iter().sum::<f64>(),
         "resident_jobs_outside": lodes.total_out(),
         "jobs_held_by_nonresidents": lodes.total_in(),
+        "outside_counties": e.outside_counties,
         "jobs_without_zone": lodes.unzoned,
         "estimated_residents_working_outside": e.out_share.iter().zip(&e.workers).map(|(a, w)| a * w).sum::<f64>(),
         "unrouted_residents": e.commute.unrouted_residents,

@@ -263,7 +263,7 @@ pub fn build(ctx: &mut RunContext<'_>, st: &RegionState) -> Result<(ExternalSetu
     // Data, from the cache only.
     let mut s = ctx.session(false)?;
     let pop_year = st.population.as_ref().map(|p| p.acs_year);
-    let data = ExternalData::read(&mut s, &region, pop_year);
+    let (data, counties) = ExternalData::read_with_names(&mut s, &region, pop_year);
     ctx.take_ledger(&mut s);
     let zone_of_bg: BTreeMap<String, usize> = zones
         .zones
@@ -284,6 +284,10 @@ pub fn build(ctx: &mut RunContext<'_>, st: &RegionState) -> Result<(ExternalSetu
         jobs_known: st.jobs.is_some(),
     };
     fill(&mut setup, found, &inputs, &data);
+    setup.outside_counties = setup
+        .lodes
+        .as_ref()
+        .and_then(|flows| flows.outside_counties(counties.as_ref()));
     setup.period_hours =
         crate::check::trip_matrix_periods(&ctx.opts.pack_dir, &ctx.paths.configs_override())
             .map_err(|e| RunError::stage(stage, format!("the periods' clock hours: {e}")))?;
@@ -323,6 +327,15 @@ impl ExternalData {
         region: &tm_data::Region,
         acs_year: Option<u16>,
     ) -> ExternalData {
+        Self::read_with_names(s, region, acs_year).0
+    }
+
+    // The same Gazetteer file supplies routing points and display names.
+    fn read_with_names(
+        s: &mut tm_data::DataSession,
+        region: &tm_data::Region,
+        acs_year: Option<u16>,
+    ) -> (ExternalData, Option<tm_data::region::CountyList>) {
         let hpms = s
             .hpms(region, YearChoice::Latest)
             .map_err(|e| e.to_string());
@@ -335,8 +348,9 @@ impl ExternalData {
             Some(y) => crate::work_from_home::read_commute_acs(s, region, y),
             None => Err("the population's ACS release is not known".to_string()),
         };
-        let counties = s
-            .county_list(YearChoice::Latest)
+        let names = s.county_list(YearChoice::Latest);
+        let counties = names
+            .as_ref()
             .map(|c| {
                 c.counties
                     .iter()
@@ -344,13 +358,14 @@ impl ExternalData {
                     .collect()
             })
             .map_err(|e| e.to_string());
-        ExternalData {
+        let data = ExternalData {
             hpms,
             lodes,
             outbound,
             commute_acs,
             counties,
-        }
+        };
+        (data, names.ok())
     }
 }
 

@@ -136,6 +136,9 @@ pub struct ExternalSetup {
     #[serde(default)]
     pub corridor_skips: Vec<String>,
     pub lodes: Option<commute::LodesSplit>,
+    /// Display only. The trip calculation uses the original zonal flows.
+    #[serde(default)]
+    pub outside_counties: Option<commute::OutsideCounties>,
     /// Per zone: share of residents' primary jobs outside the region.
     pub out_share: Vec<f64>,
     pub factors: Option<commute::CommuteFactors>,
@@ -759,6 +762,13 @@ fn removal_by_home_zone(
         },
     )?;
     Ok(out)
+}
+
+/// The road table, map and HPMS comparisons must use the same reachability
+/// rule. A one-way ramp outside the strongly connected core can still link
+/// a station to the region. The setup saves the extra IDs in sorted order.
+pub(crate) fn assignable(link: &tm_roadnet::CarLink, usable_edge_links: &[i64]) -> bool {
+    link.core || usable_edge_links.binary_search(&link.id).is_ok()
 }
 
 /// Links usable by assigned traffic: every link a path between centroids

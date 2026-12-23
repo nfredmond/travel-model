@@ -79,6 +79,24 @@ pub struct LodesSplit {
     pub unzoned: f64,
 }
 
+/// Primary jobs with exactly one end inside, before conversion to daily trips.
+/// Only the workplace file determines a job's year. Missing workplace data for
+/// another state do not erase inbound jobs recorded in the study states.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OutsideCounty {
+    pub geoid: String,
+    pub name: Option<String>,
+    pub resident_jobs_there: Option<f64>,
+    pub workplace_year: Option<u16>,
+    pub local_jobs_held_by_their_residents: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OutsideCounties {
+    pub gazetteer_year: Option<u16>,
+    pub rows: Vec<OutsideCounty>,
+}
+
 impl LodesSplit {
     /// Share of a zone's residents' primary jobs that lie outside the
     /// region (0 for a zone with no LODES residents).
@@ -92,6 +110,64 @@ impl LodesSplit {
     }
     pub fn total_in(&self) -> f64 {
         self.live_outside.iter().flat_map(|m| m.values()).sum()
+    }
+
+    /// Keep the county identity from LODES, even when the Gazetteer has
+    /// retired it. Do not rank a one-sided record as a small two-way flow.
+    pub(super) fn outside_counties(
+        &self,
+        names: Option<&tm_data::region::CountyList>,
+    ) -> Option<OutsideCounties> {
+        let basis = self.basis.as_ref().filter(|b| b.outbound_read)?;
+        let mut totals: BTreeMap<&str, [f64; 2]> = BTreeMap::new();
+        for (direction, zones) in [&self.work_outside, &self.live_outside]
+            .into_iter()
+            .enumerate()
+        {
+            for (id, jobs) in zones.iter().flatten() {
+                totals.entry(id).or_default()[direction] += jobs;
+            }
+        }
+        let mut rows = Vec::new();
+        for (id, [outgoing, incoming]) in totals {
+            if outgoing == 0.0 && incoming == 0.0 {
+                continue;
+            }
+            let state = tm_data::region::CountyFips::from_geoid(id).ok()?.state;
+            let missing = basis.missing_states.iter().any(|s| s == state.usps());
+            let workplace_year = if missing {
+                None
+            } else {
+                basis
+                    .earlier_states
+                    .iter()
+                    .find(|s| s.usps == state.usps())
+                    .map_or(Some(basis.study_year), |s| s.year)
+            };
+            rows.push(OutsideCounty {
+                geoid: id.to_owned(),
+                name: names
+                    .and_then(|list| list.find(id))
+                    .map(|c| format!("{}, {}", c.name, c.usps)),
+                resident_jobs_there: workplace_year.map(|_| outgoing),
+                workplace_year,
+                local_jobs_held_by_their_residents: incoming,
+            });
+        }
+        // The map starts in GEOID order. A stable sort keeps that order for
+        // ties and for incomplete records at the end.
+        let both = |r: &OutsideCounty| {
+            r.resident_jobs_there
+                .map(|n| n + r.local_jobs_held_by_their_residents)
+        };
+        rows.sort_by(|a, b| match (both(a), both(b)) {
+            (Some(x), Some(y)) => y.total_cmp(&x),
+            (x, y) => y.is_some().cmp(&x.is_some()),
+        });
+        Some(OutsideCounties {
+            gazetteer_year: names.map(|n| n.year),
+            rows,
+        })
     }
 }
 
@@ -533,6 +609,67 @@ pub(crate) mod tests {
         // Without the other states' files, New Hampshire jobs are missing.
         let s2 = split_lodes(&region, &lodes, None, &zones).unwrap();
         assert!((s2.out_share(0) - 0.25).abs() < 1e-15);
+    }
+
+    #[test]
+    fn outside_counties_keep_directions_vintages_and_missing_data_separate() {
+        let (region, lodes, outbound, zones) = sample();
+        let mut split = split_lodes(&region, &lodes, Some(&outbound), &zones).unwrap();
+        let names = tm_data::region::CountyList {
+            year: 2026,
+            counties: tm_data::region::parse_gazetteer_counties(
+                "USPS|GEOID|NAME|ALAND|AWATER|INTPTLAT|INTPTLONG\nVT|50011|Franklin County|100|2|44|-73\n",
+            ).unwrap(),
+        };
+        // A second zone adds 4 jobs, creating a tie broken by county code.
+        split.work_outside[1].insert("33009".into(), 4.0);
+        split.work_outside[1].insert("06001".into(), 18.0);
+        split.work_outside[1].insert("06003".into(), 0.0);
+        split.live_outside[1].insert("72001".into(), 90.0);
+        split.live_outside[1].insert("50013".into(), 1.0);
+        let basis = split.basis.as_mut().unwrap();
+        basis.missing_states.push("PR".into());
+        basis.earlier_states.push(OutboundState {
+            usps: "NH".into(),
+            year: Some(2022),
+            jobs_from_region: 14,
+        });
+        let report = split.outside_counties(Some(&names)).unwrap();
+        assert_eq!(report.gazetteer_year, Some(2026));
+        let r = &report.rows;
+        assert_eq!(
+            r.iter().map(|row| row.geoid.as_str()).collect::<Vec<_>>(),
+            ["06001", "33009", "50011", "50013", "72001"]
+        );
+        assert_eq!(r[1].workplace_year, Some(2022));
+        assert_eq!(r[1].resident_jobs_there, Some(14.0));
+        assert_eq!(r[1].local_jobs_held_by_their_residents, 3.0);
+        assert_eq!(r[1].name, None);
+        assert_eq!(r[2].workplace_year, Some(2024));
+        assert_eq!(r[2].name.as_deref(), Some("Franklin County, VT"));
+        assert_eq!(r[3].resident_jobs_there, Some(0.0));
+        assert_eq!(r[4].resident_jobs_there, None);
+        assert_eq!(r[4].workplace_year, None);
+        assert_eq!(r[4].local_jobs_held_by_their_residents, 90.0);
+        assert_eq!(
+            r.iter()
+                .filter_map(|row| row.resident_jobs_there)
+                .sum::<f64>(),
+            split.total_out()
+        );
+        assert_eq!(
+            r.iter()
+                .map(|row| row.local_jobs_held_by_their_residents)
+                .sum::<f64>(),
+            split.total_in()
+        );
+        let no_names = split.outside_counties(None).unwrap();
+        assert_eq!(no_names.rows.len(), r.len());
+        assert_eq!(no_names.gazetteer_year, None);
+        assert!(no_names.rows.iter().all(|row| row.name.is_none()));
+        let absent = split_lodes(&region, &lodes, None, &zones).unwrap();
+        assert!(absent.outside_counties(Some(&names)).is_none());
+        assert!(LodesSplit::default().outside_counties(None).is_none());
     }
 
     #[test]
