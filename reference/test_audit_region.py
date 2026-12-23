@@ -10,6 +10,7 @@ from collections import Counter
 from pathlib import Path
 
 import audit_region as audit
+from audit_comparison import check_comparison
 
 
 def write_json(path, data):
@@ -574,9 +575,7 @@ class RegionalAuditTests(unittest.TestCase):
         self.assertEqual(audit.reachable_roads(network, {1, 4}), {"1", "2", "3"})
         self.assertEqual(audit.reachable_roads(network, {4, 5}), set())
 
-    def test_reconstruction_inventory_is_optional_for_archives_but_exact_when_present(self):
-        _, _, _, manifest, path = self.make_study(self.root)
-        self.assertFalse(audit.check_observation_inputs(self.root)["verified"])
+    def make_working_files(self):
         files = {}
         for rel in ("work/state/zones.json", "work/state/network.json", "work/feedback/state.json",
                     "work/resume.json", "work/state/fetch.json"):
@@ -584,6 +583,12 @@ class RegionalAuditTests(unittest.TestCase):
             file.parent.mkdir(exist_ok=True, parents=True)
             file.write_bytes(b"{}")
             files[rel] = {"bytes": 2, "sha256": hashlib.sha256(b"{}").hexdigest()}
+        return files
+
+    def test_reconstruction_inventory_is_optional_for_archives_but_exact_when_present(self):
+        _, _, _, manifest, path = self.make_study(self.root)
+        self.assertFalse(audit.check_observation_inputs(self.root)["verified"])
+        files = self.make_working_files()
         write_json(path, dict(manifest, observation_inputs=files))
         self.assertEqual(audit.check_observation_inputs(self.root), {"verified": True, "files": 5})
         extra = self.root / "work/state/external.json"
@@ -591,7 +596,7 @@ class RegionalAuditTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unrecorded"):
             audit.check_observation_inputs(self.root)
         extra.unlink()
-        file.write_bytes(b"[]")
+        (self.root / "work/state/fetch.json").write_bytes(b"[]")
         with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
             audit.check_observation_inputs(self.root)
         self.assertEqual(audit.check_manifest(self.root), manifest["results_sha256"])
@@ -612,7 +617,7 @@ class RegionalAuditTests(unittest.TestCase):
             audit.model_digest(file, omitted)
 
     def make_study(self, root, *, threads=1, resumed=0, seed=77, key="key", build="demo",
-                   trips=b"sample", timing_change=None):
+                   trips=b"sample", timing_change=None, pack=None):
         status = "uncalibrated (test)"
         timing = {"threads": threads, "timings": {"stages": [
             {"stage": name, "resumed": i < resumed} for i, name in enumerate(audit.STAGES)]}}
@@ -627,6 +632,8 @@ class RegionalAuditTests(unittest.TestCase):
             "timings.json": timing,
             "reality_check.json": {},
         }
+        if pack is not None:
+            files["run.json"]["model_pack"] = {"sha256_of_files": pack}
         (root / "results").mkdir(parents=True, exist_ok=True)
         (root / "inputs").mkdir(exist_ok=True)
         (root / "README.txt").write_bytes(b"information")
@@ -646,7 +653,10 @@ class RegionalAuditTests(unittest.TestCase):
                     "sha256": checksum, "repeats": rel not in {
                         "provenance.json", "notices.json", "timings.json", "reality_check.json"}}
             if rel == "run.json":
-                projection = b'{\n  "program": "travel-model",\n  "model_status": "uncalibrated (test)",\n  "seed": %d\n}\n' % seed
+                model = dict(program="travel-model", model_status=status, seed=seed)
+                if pack is not None:
+                    model["model_pack"] = {"sha256_of_files": pack}
+                projection = (json.dumps(model, indent=2) + "\n").encode()
                 checksum = hashlib.sha256(projection).hexdigest()
                 item["sha256_without_build"] = checksum
             if rel == "summary.json":
@@ -659,6 +669,69 @@ class RegionalAuditTests(unittest.TestCase):
         path = root / "manifest.json"
         write_json(path, manifest)
         return files, entries, digest, manifest, path
+
+    def make_export(self, *, legacy=False):
+        pack = "c" * 64
+        files, _, _, manifest, record = self.make_study(self.root, build="a" * 32, pack=pack)
+        work = self.make_working_files()
+        if not legacy:
+            write_json(record, dict(manifest, observation_inputs=work))
+        folder = self.root / "exports/check-example"
+        folder.mkdir(parents=True)
+        label = ("Unverified reconstruction. " if legacy else "") + "Uncalibrated example"
+        status = files["run.json"]["model_status"]
+        receipt = dict(model_status=status, checked_utc="2026-01-02T14:32:40Z", files=[],
+                       model_build="a" * 32, comparison_build="b" * 32, pack_sha256=pack,
+                       results_sha256=manifest["results_sha256"], working_files_verified=not legacy,
+                       observation_inputs=work, original_manifest_sha256=hashlib.sha256(record.read_bytes()).hexdigest())
+        for name, content in (
+                ("observations.json", dict(model_status=status, ledger={"records": []})),
+                ("notices.json", dict(model_status=status)),
+                ("reality_check.json", dict(model_label=label, comparisons=[dict(model_label=label)], not_run=[])),
+                ("digest.json", dict(model_label=label, file="reality_check.json", not_run=[]))):
+            write_json(folder / name, content)
+            raw = (folder / name).read_bytes()
+            receipt["files"].append(dict(path=name, bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest()))
+        write_json(folder / "comparison.json", receipt)
+        return folder, receipt
+
+    def test_export_is_separate_from_the_study_and_requires_its_own_receipt(self):
+        folder, receipt = self.make_export()
+        path = folder / "comparison.json"
+        expected = hashlib.sha256(path.read_bytes()).hexdigest()
+        result = check_comparison(self.root, folder, expected=expected)
+        self.assertTrue(result["trusted_receipt_matched"])
+        self.assertEqual(result["files_checked"], 4)
+        for edit, message in ((dict(original_manifest_sha256="0" * 64), "original study"),
+                              (dict(pack_sha256="0" * 64), "model pack"),
+                              (dict(working_files_verified=False), "working-file status"),
+                              (dict(files=[receipt["files"][0]] * 4), "inventory")):
+            write_json(path, dict(receipt, **edit))
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                check_comparison(self.root, folder)
+        write_json(path, dict(receipt, checked_utc="2026-01-02T14:32:45Z"))
+        with self.assertRaisesRegex(ValueError, "trusted receipt"):
+            check_comparison(self.root, folder, expected=expected)
+        write_json(path, receipt)
+        payload = folder / "digest.json"
+        payload.write_bytes(payload.read_bytes() + b" ")
+        self.assertEqual(audit.check_manifest(self.root), receipt["results_sha256"])
+        with self.assertRaisesRegex(ValueError, "Changed comparison file digest"):
+            check_comparison(self.root, folder)
+
+    def test_an_earlier_export_cannot_certify_unrecorded_working_files(self):
+        folder, receipt = self.make_export(legacy=True)
+        report = check_comparison(self.root, folder)
+        self.assertFalse(report["working_files_verified_at_original_run"])
+        self.assertFalse(report["trusted_receipt_matched"])
+        self.assertIn("Unverified reconstruction", report["model_label"])
+        write_json(folder / "comparison.json", dict(receipt, working_files_verified=True))
+        with self.assertRaisesRegex(ValueError, "working-file status"):
+            check_comparison(self.root, folder)
+        write_json(folder / "comparison.json", receipt)
+        (self.root / "work/state/network.json").write_bytes(b"[]")
+        with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+            check_comparison(self.root, folder)
 
     def test_repeats_require_distinct_executions_and_matching_model_results(self):
         first, parallel, restart = (self.root / name for name in ("one", "four", "restart"))

@@ -70,7 +70,11 @@ def checked_path(root, rel, expected):
 
 def check_sources(run, cache):
     """Verify the archived inventory against the exact cache, without making requests."""
-    records = read_json(run / "provenance.json")["ledger"]["records"]
+    return check_source_records(read_json(run / "provenance.json")["ledger"]["records"], cache)
+
+
+def check_source_records(records, cache):
+    """Check a source inventory against the cache that supplied those files."""
     require(isinstance(records, list) and records, "No data source records")
     root = cache.resolve(strict=True)
     seen, publishers, undated = set(), set(), set()
@@ -213,9 +217,15 @@ def check_observation_inputs(run):
     if "observation_inputs" not in saved:
         return {"verified": False, "reason": "The earlier build did not record these checksums."}
     records = saved["observation_inputs"]
-    required = {"work/state/zones.json", "work/state/network.json", "work/feedback/state.json",
-                "work/resume.json", "work/state/fetch.json"}
+    check_reconstruction_files(run, records)
+    return {"verified": True, "files": len(records)}
+
+
+def check_reconstruction_files(run, records, *, legacy=False):
+    """An older comparison can have used a named cache and no saved fetch record."""
+    required = {"work/state/zones.json", "work/state/network.json", "work/feedback/state.json"}
     optional = {"work/state/external.json"}
+    (optional if legacy else required).update({"work/resume.json", "work/state/fetch.json"})
     require(isinstance(records, dict) and required <= records.keys() <= required | optional,
             "Incomplete or unexpected observation reconstruction inventory")
     for rel in sorted(required | optional):
@@ -231,7 +241,6 @@ def check_observation_inputs(run):
         require(file.is_file(), f"Missing reconstruction file {rel}")
         checked_path(run, rel, item["sha256"])
         equal(file.stat().st_size, item["bytes"], rel, exact=True)
-    return {"verified": True, "files": len(records)}
 
 
 def check_replays(runs):
