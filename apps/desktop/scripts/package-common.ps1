@@ -179,8 +179,23 @@ function Get-InstallerBinaryHash([string]$Binary, [ValidateSet('NSS', 'MSI')][st
 }
 
 function Assert-PackageContents([string]$Directory, $Inventory, [switch]$Portable,
-    [ValidateSet('NSS', 'MSI')][string]$Marker) {
+    [ValidateSet('NSS', 'MSI')][string]$Marker, [string]$InstalledMsiProductCode) {
     if ($Portable -and $Marker) { throw 'Portable files must match the release build exactly' }
+    # Windows Installer creates this shortcut from its Shortcut table. It is
+    # not a cabinet file. Only a verified installation may have one.
+    $removal = "Uninstall $($script:PackageConfig.productName).lnk"
+    if ($InstalledMsiProductCode) {
+        if ($Marker -cne 'MSI' -or $InstalledMsiProductCode -ne ([guid]$InstalledMsiProductCode).ToString('B')) {
+            throw 'Expected a registered MSI product code'
+        }
+        $path = Join-Path $Directory $removal
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'Missing MSI removal shortcut' }
+        $link = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
+        if ($link.TargetPath -ne "$env:SystemRoot\System32\msiexec.exe" -or
+            $link.Arguments -ne "/x $InstalledMsiProductCode") {
+            throw 'Wrong MSI removal shortcut target or product code'
+        }
+    }
     foreach ($entry in $Inventory.GetEnumerator()) {
         $actual = Join-Path $Directory $entry.Key
         if (-not (Test-Path -LiteralPath $actual -PathType Leaf)) { throw "Package is missing $($entry.Key)" }
@@ -196,7 +211,8 @@ function Assert-PackageContents([string]$Directory, $Inventory, [switch]$Portabl
     foreach ($file in Get-ChildItem -LiteralPath $Directory -Recurse -File -Force) {
         $name = [IO.Path]::GetRelativePath($Directory, $file.FullName).Replace('\', '/')
         if ($name -eq 'CONTENTS-SHA256.txt' -and $Portable) { continue }
-        if (-not $Portable -and $name -eq 'uninstall.exe') { continue }
+        if ($Marker -eq 'NSS' -and $name -eq 'uninstall.exe') { continue }
+        if ($InstalledMsiProductCode -and $name -ceq $removal) { continue }
         if (-not $Inventory.ContainsKey($name)) { throw "Unexpected package file: $name" }
     }
     if ($Portable) {

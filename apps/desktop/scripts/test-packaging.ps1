@@ -145,4 +145,35 @@ foreach ($case in @(
     if ($failure) { Write-Host "KILLED: $($case.Name) => $failure" }
     else { Write-Host "SURVIVED: $($case.Name)" }
 }
-Write-Host 'Packaging controls passed. Unchanged copies passed and 32 defects failed as expected.'
+# Model the shortcut generated at installation, using only a disposable
+# directory and an invented product code. Never invoke the shortcut.
+[IO.File]::WriteAllText($reference, "MZ`0${prefix}UNK")
+[IO.File]::WriteAllText($binary, "MZ`0${prefix}MSI")
+$product = [guid]::NewGuid().ToString('B')
+$removal = "Uninstall $($script:PackageConfig.productName).lnk"
+$shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $payload $removal))
+$shortcut.TargetPath = "$env:SystemRoot\System32\msiexec.exe"
+$shortcut.Arguments = "/x $product"
+foreach ($case in @(
+    @{ Name = 'missing installed shortcut'; Reason = 'Missing MSI removal shortcut' }
+    @{ Name = 'shortcut in cabinet'; Reason = "Unexpected package file: $removal" }
+    @{ Name = 'wrong removal code'; Reason = 'Wrong MSI removal shortcut target or product code' }
+    @{ Name = 'wrong removal target'; Reason = 'Wrong MSI removal shortcut target or product code' }
+)) {
+    $code = $product
+    switch ($case.Name) {
+        'shortcut in cabinet' {
+            $shortcut.Save()
+            Assert-PackageContents $payload $files -Marker MSI -InstalledMsiProductCode $product
+            $code = ''
+        }
+        'wrong removal code' { $code = [guid]::NewGuid().ToString('B') }
+        'wrong removal target' { $shortcut.TargetPath = $binary; $shortcut.Save() }
+    }
+    $failure = $null
+    try { Assert-PackageContents $payload $files -Marker MSI -InstalledMsiProductCode $code }
+    catch { $failure = $_.Exception.Message }
+    if ($failure -cne $case.Reason) { throw "Unexpected result for $($case.Name): $failure" }
+    Write-Host "KILLED: $($case.Name) => $failure"
+}
+Write-Host 'Packaging controls passed. Unchanged copies passed and 36 defects failed as expected.'

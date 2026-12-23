@@ -68,8 +68,8 @@ function Test-PreviousApp([string]$Directory) {
     }
 }
 
-function Test-CurrentApp([string]$Directory, [string]$Marker) {
-    Assert-PackageContents $Directory $inventory -Marker $Marker
+function Test-CurrentApp([string]$Directory, [string]$Marker, [string]$MsiCode) {
+    Assert-PackageContents $Directory $inventory -Marker $Marker -InstalledMsiProductCode $MsiCode
     if ($Marker -eq 'NSS') { Assert-InstalledIdentity $Directory }
     & "$PSScriptRoot/self-test.ps1" -Exe (Join-Path $Directory $binary) -ExpectedVersion $version
     Assert-ProfileFiles
@@ -84,7 +84,8 @@ function Get-OnlyMachineVersion([string]$Expected) {
 }
 
 # Reject existing installations, registrations, shortcuts or saved studies.
-foreach ($path in $nsis, $msi, $userKey, "$profileRoot/runs", "$profileRoot/data-cache", "$profileRoot/state") {
+$installHistory = "HKCU:\Software\$($script:PackageConfig.bundle.publisher)\$name"
+foreach ($path in $nsis, $msi, $userKey, $installHistory, "$profileRoot/runs", "$profileRoot/data-cache", "$profileRoot/state") {
     if (Test-Path -LiteralPath $path) { throw "Expected a clean runner, found $path" }
 }
 if (@(Get-TravelModelRegistration).Count) { throw 'Machine registration already exists' }
@@ -113,6 +114,39 @@ function Uninstall-TestSetup {
     Assert-ProfileFiles
 }
 
+function Add-ProfileMarkers([string]$Family) {
+    foreach ($relative in 'runs/prior study/exports', 'data-cache/prior', 'state') {
+        $dir = Join-Path $profileRoot $relative
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        $path = Join-Path $dir "retained-$Family.txt"
+        [IO.File]::WriteAllText($path, [guid]::NewGuid().ToString())
+        $markers[$path] = (Get-FileHash -LiteralPath $path).Hash
+    }
+}
+
+# The MSI looks up a remembered NSIS install directory. NSIS intentionally
+# keeps it after removal, so exercise the machine default before per-user setup.
+$windowsInstaller = Join-Path $env:SystemRoot 'System32/msiexec.exe'
+foreach ($upgrade in $false, $true) {
+    if ($upgrade) {
+        Write-Host "Testing machine upgrade from 0.1.0 to $version"
+        Invoke-TestInstaller $windowsInstaller ('/i "' + $oldMsi + '" /qn /norestart')
+        Test-PreviousApp $msi
+        $previousId = Get-OnlyMachineVersion '0.1.0'
+        Add-ProfileMarkers 'MSI'
+    } else { Write-Host "Testing fresh machine $version installation" }
+    Invoke-TestInstaller $windowsInstaller ('/i "' + $newMsi + '" /qn /norestart')
+    $currentId = Get-OnlyMachineVersion $version
+    if ($upgrade -and $currentId -eq $previousId) { throw 'Expected a new MSI product code' }
+    Test-CurrentApp $msi 'MSI' $currentId
+    Invoke-TestInstaller $windowsInstaller ('/x "' + $newMsi + '" /qn /norestart')
+    if ((Test-Path -LiteralPath "$msi/$binary") -or (Test-Path -LiteralPath "$msi/Uninstall $name.lnk") -or
+        @(Get-TravelModelRegistration).Count) {
+        throw 'Machine uninstall left the app, removal shortcut or registration'
+    }
+    Assert-ProfileFiles
+}
+
 Write-Host "Testing fresh per-user $version installation"
 Invoke-TestInstaller $newSetup '/S'
 Test-CurrentApp $nsis 'NSS'
@@ -121,33 +155,8 @@ Uninstall-TestSetup
 Write-Host "Testing per-user upgrade from 0.1.0 to $version"
 Invoke-TestInstaller $oldSetup '/S'
 Test-PreviousApp $nsis
-foreach ($relative in 'runs/prior study/exports', 'data-cache/prior', 'state') {
-    $dir = Join-Path $profileRoot $relative
-    New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    $path = Join-Path $dir 'retained.txt'
-    [IO.File]::WriteAllText($path, [guid]::NewGuid().ToString())
-    $markers[$path] = (Get-FileHash -LiteralPath $path).Hash
-}
+Add-ProfileMarkers 'NSIS'
 Invoke-TestInstaller $newSetup '/S'
 Test-CurrentApp $nsis 'NSS'
 Uninstall-TestSetup
-
-$windowsInstaller = Join-Path $env:SystemRoot 'System32/msiexec.exe'
-foreach ($upgrade in $false, $true) {
-    if ($upgrade) {
-        Write-Host "Testing machine upgrade from 0.1.0 to $version"
-        Invoke-TestInstaller $windowsInstaller ('/i "' + $oldMsi + '" /qn /norestart')
-        Test-PreviousApp $msi
-        $previousId = Get-OnlyMachineVersion '0.1.0'
-    } else { Write-Host "Testing fresh machine $version installation" }
-    Invoke-TestInstaller $windowsInstaller ('/i "' + $newMsi + '" /qn /norestart')
-    $currentId = Get-OnlyMachineVersion $version
-    if ($upgrade -and $currentId -eq $previousId) { throw 'Expected a new MSI product code' }
-    Test-CurrentApp $msi 'MSI'
-    Invoke-TestInstaller $windowsInstaller ('/x "' + $newMsi + '" /qn /norestart')
-    if ((Test-Path -LiteralPath "$msi/$binary") -or @(Get-TravelModelRegistration).Count) {
-        throw 'Machine uninstall left the app or registration'
-    }
-    Assert-ProfileFiles
-}
 Write-Host 'Fresh installations, both upgrades, removal, package contents and profile retention passed.'
