@@ -126,6 +126,15 @@ export function modelStatus(status: string): string {
   return /\buncalibrated\b/i.test(status) ? status : `Uncalibrated. ${status}`;
 }
 
+/** A finished run always records its iterations. Refuse a summary without them
+ * before any view is drawn, so no other study's name stays on the page. */
+export function requireIterations(summary: RunSummary | null | undefined): void {
+  const list: unknown = summary?.convergence?.iterations;
+  if (!Array.isArray(list) || list.length === 0) {
+    throw new Error("This folder's summary.json has no record of the run's iterations. The file is incomplete, so its results cannot be shown.");
+  }
+}
+
 /** A missing check can occur when a browser has retained an older app session. */
 export function checkedFiles(record?: RunResults["integrity"]): RunResults["integrity"] {
   if (record?.verified === true && Number.isSafeInteger(record.files) && record.files > 0

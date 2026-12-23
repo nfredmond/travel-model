@@ -5,7 +5,7 @@
 import { call, type ProvenanceRecord, type RunEntry, type RunNotice, type RunResults, type RunSummary } from "./api";
 import { barChart, convergenceChart } from "./charts";
 import { byId, bytes, count, day, duration, el, fill, fixed, headRow, percent, plural, scrollTable, sharingNotice, termsSummary, utcMinute, vintage } from "./dom";
-import { assignmentLabel, checkedFiles, convergenceMessage, dailyRoadDemand, feedbackChange, inputVintages, metTarget, modelStatus, rampDifference, residentBasis, samplePercent, verifiedConvergence } from "./diagnostics";
+import { assignmentLabel, checkedFiles, convergenceMessage, dailyRoadDemand, feedbackChange, inputVintages, metTarget, modelStatus, rampDifference, requireIterations, residentBasis, samplePercent, verifiedConvergence } from "./diagnostics";
 import { ROAD_PERIODS, roadRatio, routeLabel } from "./map-labels";
 import { renderLedger, type Ledger } from "./ledger";
 import { renderCheckPanel, type InspectRoad } from "./results-check";
@@ -1014,6 +1014,7 @@ async function load(dir: string): Promise<void> {
     r = await call<RunResults>("run_results", { dir });
     r.integrity = checkedFiles(r.integrity);
     if (id !== request || dir !== wanted) return;
+    requireIterations(r.summary);
   } catch (e) {
     if (id !== request || dir !== wanted) return;
     loaded = null;

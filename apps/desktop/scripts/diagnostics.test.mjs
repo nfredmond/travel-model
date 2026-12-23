@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { allTrafficMiles, assignmentLabel, boundaryDownload, checkedFiles, compareRuns, comparisonCandidates, comparisonValues, convergenceMessage, dailyRoadDemand, exportStatus, feedbackChange, inputVintages, metTarget, rampDifference, residentBasis, samplePercent, verifiedConvergence } from "../src/diagnostics.ts";
+import { allTrafficMiles, assignmentLabel, boundaryDownload, checkedFiles, compareRuns, comparisonCandidates, comparisonValues, convergenceMessage, dailyRoadDemand, exportStatus, feedbackChange, inputVintages, metTarget, rampDifference, requireIterations, residentBasis, samplePercent, verifiedConvergence } from "../src/diagnostics.ts";
 
 test("a size check counts only outstanding Census block group files", () => {
   const zones = { id: "tiger-bg", state: "to_download", missing: [{ size_bytes: 9001 }, { size_bytes: 3456 }] };
@@ -390,4 +390,12 @@ test("map notes distinguish employment, primary commute flows, auxiliary vintage
   r.provenance.records = records.filter((x) => !x.dataset_id.endsWith("JT01"));
   assert.equal(Object.fromEntries(inputVintages(r))["LODES commuting"], "2024 all jobs (JT00)");
   assert.deepEqual(inputVintages({ summary: {}, run: {}, provenance: {} }), []);
+});
+
+test("a summary without its iterations is refused before any view is drawn", () => {
+  const partial = { convergence: { converged: false, feedback_stable: false, assignment_converged: true } };
+  for (const summary of [undefined, null, {}, partial, { convergence: { iterations: [] } }, { convergence: { iterations: "2" } }]) {
+    assert.throws(() => requireIterations(summary), /no record of the run's iterations/);
+  }
+  assert.doesNotThrow(() => requireIterations({ convergence: { iterations: [{ iteration: 1 }] } }));
 });
