@@ -2,8 +2,8 @@
 // automatically selected for the planner beyond the study already open.
 import { call, type RunEntry, type RunResults } from "./api";
 import { comparisonCandidates } from "./diagnostics";
-import { count, el, fixed, headRow, scrollTable, utcMinute } from "./dom";
-import { pairSelection } from "./evidence";
+import { count, el, headRow, scrollTable, utcMinute } from "./dom";
+import { gapCoverage, omittedRuns, pairNumber, pairSelection } from "./evidence";
 import { SHARE_LABEL } from "./results-check";
 
 type RecordInfo = {
@@ -45,8 +45,7 @@ function measureName(key: string): string {
 }
 
 function number(value: number | null, signed = false): HTMLTableCellElement {
-  const n = value === null ? "n/a" : fixed(value, 3);
-  return el("td", { class: "num", text: signed && value !== null && value > 0 && n !== "0.000" ? "+" + n : n });
+  return el("td", { class: "num", text: pairNumber(value, signed) });
 }
 
 function summaryTable(title: string, metrics: Metric[]): HTMLElement {
@@ -70,16 +69,17 @@ function summaryTable(title: string, metrics: Metric[]): HTMLElement {
   return scrollTable(table, title);
 }
 
-function review(answer: Answer, args: Request): HTMLElement {
+function review(answer: Answer, args: Request, omitted: number): HTMLElement {
   const { report: r, report_sha256 } = answer;
   const box = el("section", { class: "pair-review" },
     el("h3", { text: `Changes across ${count(r.pairs.length)} seeds`, attrs: { tabindex: "-1" } }),
     el("p", { text: "Each change is adjusted minus borrowed for the same seed. Each run uses its own final feedback results. The adjusted run refits the constants for that seed." }));
+  if (omitted) box.append(el("p", { class: "notice", text: omittedRuns(omitted) + " Check the selected seeds against your study plan." }));
   const stable = (v: RecordInfo) => v.converged && v.assignment_converged && v.feedback_stable;
   if (!r.all_converged) {
     const issues = r.pairs.flatMap(pair => (["borrowed", "adjusted"] as const)
       .filter(role => !stable(pair[role])).map(role => `seed ${pair.seed} (${role})`));
-    box.append(el("p", { class: "notice", text: `Convergence failed or is uncertain for ${issues.join(", ")}. All pairs are included. Unsettled traffic may explain changes.` }));
+    box.append(el("p", { class: "notice", text: `Convergence failed or is uncertain for ${issues.join(", ")}. All selected pairs are included. Unsettled traffic may explain changes.` }));
   }
   const targets = r.metrics.filter(m => m.key.startsWith("gap."));
   const worse = targets.filter(m => m.values.some(v => v.change !== null && v.change > 0));
@@ -98,12 +98,14 @@ function review(answer: Answer, args: Request): HTMLElement {
     el("p", { class: "hint", text: "The signed gap is negative when the model is below the count estimate. Closer to zero means better agreement in total miles. Lower percent root mean square error (RMSE) means better agreement across sections. Changes are in percentage points." }),
     el("p", { class: "hint", text: "The model represents a weekday. Annual average counts include weekends. Some sections can influence road-class medians. Neither traffic measure establishes independent accuracy." }),
     el("h4", { text: "Did any target move farther away?" }));
+  const missing = gapCoverage(targets, r.pairs.length);
+  if (missing) box.append(el("p", { class: "notice", text: missing }));
   if (worse.length) {
     box.append(el("p", { class: "notice", text: `Larger absolute gaps in at least one pair occurred for ${worse.map(m => measureName(m.key).toLowerCase()).join(", ")}. Review each seed below.` }));
-  } else {
-    box.append(el("p", { text: "No larger gaps among available pairs. Check missing measures before interpreting this finding." }));
+  } else if (!missing) {
+    box.append(el("p", { text: "No target gap increased in the selected pairs." }));
   }
-  box.append(el("p", { class: "hint", text: "Positive changes mean a larger absolute error. Share gaps are in percentage points and distance gaps are in relative percent. These targets helped fit the model." }),
+  box.append(el("p", { class: "hint", text: "Positive changes mean a larger absolute error. Share gaps are in percentage points and distance gaps are in relative percent. Agreement with a fitted target does not establish independent accuracy." }),
     summaryTable("Absolute gaps from adjustment targets", targets));
   for (const pair of r.pairs) {
     const title = `Seed ${pair.seed} · individual changes`;
@@ -166,7 +168,7 @@ export function pairsPanel(current: RunResults): HTMLElement {
   function update() {
     generation++;
     output.replaceChildren();
-    const next = pairSelection([pinned, ...selected()]);
+    const next = pairSelection([pinned, ...selected()], 1 + entries.length);
     submit.disabled = !next.ready;
     status.className = "hint";
     status.textContent = next.text;
@@ -221,7 +223,7 @@ export function pairsPanel(current: RunResults): HTMLElement {
     try {
       const answer = await call<Answer>("run_pairs", request);
       if (generation !== id || !panel.isConnected) return;
-      output.replaceChildren(review(answer, request));
+      output.replaceChildren(review(answer, request, entries.length - request.other_dirs.length));
       status.textContent = "All selected folders passed their file and pairing checks.";
       if (!panel.closest("[hidden]")) output.querySelector("h3")?.focus();
     } catch (e) {

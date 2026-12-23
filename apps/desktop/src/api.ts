@@ -565,7 +565,7 @@ export interface RealityCheck {
   not_run?: { key: string; title: string; reason: string }[];
   unobserved?: { key: string; topic: string; gap: string; model_does: string; planner_can: string }[];
   /** Present when the run adjusted its constants to local data. */
-  adjustment?: { summary: string[]; targets: string[]; checks: string[] } | null;
+  adjustment?: { summary: string[]; targets: string[]; checks: string[]; unconfirmed_targets?: string[] } | null;
 }
 
 export interface IterationSummary extends IterationView {
@@ -885,6 +885,7 @@ export interface RunResults {
   };
   finished_utc: string | null;
   summary: RunSummary;
+  transit_share: number | null;
   through_pairing: ThroughPairing | null;
   notices: { count: number; warnings: number; needing_verification: number; notices: RunNotice[] };
   provenance: { about: string; records: ProvenanceRecord[]; notices: Notice[] };

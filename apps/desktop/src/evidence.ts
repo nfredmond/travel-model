@@ -14,6 +14,21 @@ function known(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
+/** A link cannot supply both a two-way total and a directional count.
+ * Class rows repeat the observations in each all-class total. */
+export function assignmentExclusions(summaries: {
+  road_class: string | null; unassignable_links: number; unassignable_observations: number;
+}[]): string {
+  let links = 0, observations = 0;
+  for (const row of summaries) {
+    if (row.road_class !== null) continue;
+    links += row.unassignable_links;
+    observations += row.unassignable_observations;
+  }
+  if (!links) return "";
+  return `The model cannot assign trips to ${links} counted ${links === 1 ? "road" : "roads"}. The error statistics omit ${observations} ${observations === 1 ? "observation" : "observations"} there. Review those roads before interpreting the errors.`;
+}
+
 /** LODES primary jobs, not simulated persons, daily trips or a census of all workers.
  * The same internal jobs enter both denominators. Never add the two percentages. */
 export function boundaryExposure(ex: External | null) {
@@ -86,7 +101,7 @@ export function countyJobs(ex: External | null) {
   };
 }
 
-export const NO_THROUGH_NOTE = "The model includes traffic at the boundary but estimates no trips passing through the region. Check road classes and through targets in results/external_stations.csv. Only freeways, expressways and principal arterials can form through pairs. A zero estimate does not establish that no vehicles pass through.";
+export const NO_THROUGH_NOTE = "The model includes traffic at the boundary but estimates no trips passing through the region. It limits through pairs to freeways, expressways and principal arterials. Check results/external_stations.csv and look for plausible through routes on other roads. A zero estimate does not establish that no vehicles pass through.";
 
 export function fitLine(fit: StageFit): string {
   return `${fit.within} within tolerance, ${fit.outside} outside, ${fit.unavailable} unavailable`;
@@ -117,9 +132,34 @@ export const SOURCE_ROLE: Record<string, string> = {
 
 type Choice = { seed?: number; constants_adjusted?: boolean };
 
+/** The list covers the same counties. Unselected folders are never verified. */
+export function omittedRuns(n: number): string {
+  if (n <= 0) return "";
+  const runs = n === 1 ? "run in these counties was" : "runs in these counties were";
+  return `${n} other listed ${runs} not selected. Compatibility was not checked.`;
+}
+
+/** A small signed change can be the only worsening in the experiment. */
+export function pairNumber(value: number | null, signed = false): string {
+  if (value === null || !Number.isFinite(value)) return "n/a";
+  const n = Math.abs(value);
+  const sign = value < 0 ? "−" : signed && value > 0 ? "+" : "";
+  return sign + (n > 0 && n < 0.0005 ? n.toPrecision(2)
+    : n.toLocaleString("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 3 }));
+}
+
+/** With missing pairs a blank adverse list is inconclusive. */
+export function gapCoverage(targets: { paired: number }[], seeds: number) {
+  const possible = targets.length * seeds;
+  const available = targets.reduce((sum, target) => sum + target.paired, 0);
+  if (available === 0) return "No target changes are available. The effect of adjustment on these gaps is unknown.";
+  if (available < possible) return `${possible - available} of ${possible} target changes are unavailable across the selected seeds. Missing comparisons can hide a larger gap.`;
+  return "";
+}
+
 /** Catch omissions and duplicate roles while the user is choosing runs.
  * Rust verifies the evidence and rebuilds every pair on submit and save. */
-export function pairSelection(choices: Choice[]): { ready: boolean; text: string } {
+export function pairSelection(choices: Choice[], listed = choices.length): { ready: boolean; text: string } {
   const seeds = new Map<number, Set<boolean>>();
   for (const choice of choices) {
     const seed = choice.seed;
@@ -138,5 +178,6 @@ export function pairSelection(choices: Choice[]): { ready: boolean; text: string
     .map(([seed, roles]) => `${seed} (${roles.has(true) ? "borrowed" : "adjusted"})`);
   if (missing.length) return { ready: false, text: `Still needed for seed ${missing.join(", ")}.` };
   if (seeds.size < 2) return { ready: false, text: "Include a second seed to see how the change varies." };
-  return { ready: true, text: `${seeds.size} complete pairs selected. The app will verify every folder and check for differences in inputs.` };
+  const omitted = omittedRuns(listed - choices.length);
+  return { ready: true, text: `${seeds.size} complete pairs selected. The app will verify the selected folders and compare inputs. ${omitted}`.trim() };
 }

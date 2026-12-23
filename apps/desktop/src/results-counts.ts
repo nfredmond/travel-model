@@ -3,7 +3,7 @@
 import { call, type RunResults } from "./api";
 import { count, el, fill, fixed, headRow, scrollTable } from "./dom";
 import { convergenceMessage, verifiedConvergence } from "./diagnostics";
-import { boundaryExposure, NO_THROUGH_NOTE, zeroMismatch } from "./evidence";
+import { assignmentExclusions, boundaryExposure, NO_THROUGH_NOTE, zeroMismatch } from "./evidence";
 import type { InspectRoad } from "./results-check";
 import type { CountLayer } from "./count-overlay";
 
@@ -27,6 +27,7 @@ type Row = Observation & {
 type Coverage = { submitted: number; matched: number; role: Role };
 type Summary = Coverage & {
   basis: "directional" | "two_way"; road_class: string | null;
+  unassignable_links: number; unassignable_observations: number;
   mean_observed: number | null; mean_modeled: number | null;
   mean_bias: number | null; percent_bias: number | null; mae: number | null;
   rmse: number | null; percent_rmse: number | null;
@@ -111,6 +112,8 @@ function roleReview(answer: Answer, role: Role, actions: Actions, request: Reque
     el("p", { class: matched.length < rows.length ? "notice" : "hint",
       text: `${count(matched.length)} of ${count(rows.length)} observations matched. ${count(rows.length - matched.length)} excluded.` }),
   ];
+  const excluded = assignmentExclusions(summaries);
+  if (excluded) parts.push(el("p", { class: "notice", text: excluded }));
   if (matched.some(x => x.assignable === null)) parts.push(el("p", { class: "notice",
     text: "This study predates the road eligibility flag. A zero can also mean the road could not carry assigned trips. Check the network before interpreting it." }));
   const unused = matched.filter(x => zeroMismatch(x) === "no-flow");

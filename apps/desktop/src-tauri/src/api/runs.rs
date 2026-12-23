@@ -1503,14 +1503,17 @@ impl AppState {
             json!({ "computed": false, "problem": null })
         } else {
             match read_json(&check_path) {
-                Ok(v) if v.get("comparisons").is_some_and(Value::is_array) => json!({
-                    "computed": true,
-                    "model_label": v["model_label"],
-                    "comparisons": v["comparisons"],
-                    "not_run": v.get("not_run").cloned().unwrap_or_else(|| json!([])),
-                    "unobserved": v.get("unobserved").cloned().unwrap_or_else(|| json!([])),
-                    "adjustment": v.get("adjustment").cloned().unwrap_or(Value::Null),
-                }),
+                Ok(mut v) if v.get("comparisons").is_some_and(Value::is_array) => {
+                    tm_run::adjust::review_saved_targets(&mut v, &summary["constant_adjustment"]);
+                    json!({
+                        "computed": true,
+                        "model_label": v["model_label"],
+                        "comparisons": v["comparisons"],
+                        "not_run": v.get("not_run").cloned().unwrap_or_else(|| json!([])),
+                        "unobserved": v.get("unobserved").cloned().unwrap_or_else(|| json!([])),
+                        "adjustment": v.get("adjustment").cloned().unwrap_or(Value::Null),
+                    })
+                }
                 Ok(_) => json!({
                     "computed": false,
                     "problem": "reality_check.json is in the run folder, but it does not hold a list of comparisons.",
@@ -1537,6 +1540,7 @@ impl AppState {
             "model_status": model_status,
             "options": options_used(&run),
             "integrity": integrity,
+            "transit_share": tm_run::outputs::transit_share(&summary),
             "through_pairing": stations::pairing(&dir, &integrity, &summary),
             "run": run,
             "finished_utc": finished,

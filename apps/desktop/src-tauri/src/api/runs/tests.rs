@@ -1645,47 +1645,244 @@ fn local_counts_review_roles_first_and_export_only_the_exact_report() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Fictional saved studies with complete target, traffic and trip evidence.
+fn paired_study(dir: &Path, name: &str, seed: u32, adjusted: bool, trips: f64) -> String {
+    use tm_run::adjust::{self, AdjustRecord, Distance, Measures, PassRecord, Share};
+    let run = dir.join(name);
+    write_run_json(&run, &["50007".into()], seed, tm_run::BUILD_ID);
+    write_results(&run, "Example");
+    for file in [
+        "README.txt",
+        "results/trips.csv",
+        "results/link_volumes.csv",
+        "inputs/network_links.csv",
+        "inputs/zone_crosswalk.csv",
+        "inputs/households.csv",
+        "inputs/persons.csv",
+        "inputs/land_use.csv",
+        "inputs/zone_connectors.csv",
+        "inputs/skims_summary.csv",
+    ] {
+        std::fs::write(run.join(file), "example").unwrap();
+    }
+    let mut settings = read_json(&run.join("run.json")).unwrap();
+    settings["model_pack"]["sha256_of_files"] = json!("a".repeat(64));
+    settings["feedback"] = json!({});
+    settings["include_private_schools"] = json!(false);
+    let mut summary = read_json(&run.join("summary.json")).unwrap();
+    summary["seed"] = json!(seed);
+    let no_transit = adjusted && seed == 1;
+    summary["totals"] = json!({
+        "trips_per_person": trips, "person_trips": 100, "average_trip_miles": 3,
+        "road_demand_vehicle_trips_daily": 75, "vehicle_miles_daily_assigned_inside_region": 200,
+        "vehicle_miles_daily_assigned_inside_region_residents": 150
+    });
+    summary["mode_shares"] = if no_transit {
+        json!({"person_trips": {"drive_alone":1.0}, "person_trips_by_mode":{"DRIVEALONEFREE":100}})
+    } else {
+        json!({"person_trips": {"drive_alone":0.99,"transit":0.01},
+                   "person_trips_by_mode":{"DRIVEALONEFREE":99,"WALK_LOC":1}})
+    };
+    let shares = |keys: [&str; 5], targets: [f64; 5]| {
+        keys.into_iter()
+            .zip(targets)
+            .map(|(key, target)| Share {
+                key: key.into(),
+                target,
+                model: target,
+            })
+            .collect()
+    };
+    let first = Measures {
+        auto: shares(["0", "1", "2", "3", "4+"], [10., 30., 40., 15., 5.]),
+        mode: shares(
+            ["drove_alone", "carpool", "transit", "walk", "bicycle"],
+            [40., 20., 10., 20., 10.],
+        ),
+        distance: Some(Distance {
+            target: 10.,
+            model: 9.75,
+        }),
+        ..Measures::default()
+    };
+    let mut final_values = first.clone();
+    if no_transit {
+        final_values.mode[0].model = 50.;
+        final_values.mode[2].model = 0.;
+    }
+    let table = |key: &str, values: &[Share], distance: bool| {
+        let dataset = match key {
+            "vehicles_available" => "Fictional ACS table B25044",
+            "commute_mode" => "Fictional ACS table B08301",
+            "commute_distance" => "Fictional LODES",
+            _ => unreachable!(),
+        };
+        let cols = if distance {
+            ["model", "lodes"]
+        } else {
+            ["model_share", "acs_share"]
+        };
+        let columns = cols.map(|name| {
+            json!({"key":name, "label":name,
+                "unit":if distance {"miles"} else {"percent"}})
+        });
+        let rows: Vec<_> = values
+            .iter()
+            .map(|s| {
+                json!({"key":s.key, "label":s.key,
+                "cells":[{"number":s.model},{"number":s.target}]})
+            })
+            .collect();
+        json!({"key":key,"title":key,"model_label":STATUS, "summary":[], "notes":[], "guidelines":[],
+                "sources":[{"dataset":dataset,"publisher":"Fictional","detail":"","vintage":if distance {"2024"} else {"2020 to 2024"}}],
+                "tables":[{"key":if distance {"measures"} else {"region"},"title":key,"columns":columns,"rows":rows}]})
+    };
+    let check = json!({"comparisons":[
+        table("vehicles_available", &final_values.auto, false),
+        table("commute_mode", &final_values.mode, false),
+        table("commute_distance", &[Share{ key:"mean_straight".into(), model:9.75, target:10. }], true)
+    ], "traffic_detail":{"count_sections":[{
+        "direct_model_input":false, "route_id":"Example", "f_system":3, "facility_type":2,
+        "aadt":100., "length_mi":1., "matched_length_mi":0.8,
+        "model_volume":if adjusted {115.} else {110.}, "trucks":null,
+        "trucks_length_mi":0., "sections":[1]
+    }]}});
+    if adjusted {
+        let record = AdjustRecord {
+            status: STATUS.into(),
+            sources: vec![
+                "ACS 2020 to 2024 table B25044".into(),
+                "ACS 2020 to 2024 table B08301".into(),
+                "LODES 2024".into(),
+            ],
+            targets: ["vehicles_available", "commute_mode", "commute_distance"]
+                .map(|k| (k.into(), k.into()))
+                .into(),
+            passes: vec![PassRecord {
+                pass: 1,
+                measures: first,
+                shifts: Default::default(),
+                outside: vec![],
+            }],
+            after: Some(final_values),
+            finished: true,
+            ..AdjustRecord::default()
+        };
+        settings["constant_adjustment"] = adjust::settings_json();
+        summary["constant_adjustment"] = adjust::summary_json(&record);
+        write_json(
+            &run.join("inputs/adjusted_constants/adjustment.json"),
+            &json!(record),
+        );
+    }
+    write_json(&run.join("run.json"), &settings);
+    write_json(&run.join("summary.json"), &summary);
+    write_json(&run.join("reality_check.json"), &check);
+    let mut sources = read_json(&run.join("provenance.json")).unwrap();
+    sources["ledger"]["records"][0]["sha256"] = json!("b".repeat(64));
+    sources["ledger"]["records"][0]["size_bytes"] = json!(3);
+    write_json(&run.join("provenance.json"), &sources);
+    tm_run::outputs::write_manifest_for(&run).unwrap()
+}
+
+#[test]
+fn paired_reader_checks_all_measures_and_distinguishes_zero_from_missing() {
+    let dir = scratch("paired-measures");
+    let s = app(&dir);
+    let signature = paired_study(&dir, "original", 1, false, 2.);
+    paired_study(&dir, "paired", 1, true, 2.25);
+    paired_study(&dir, "control", 2, false, 2.5);
+    paired_study(&dir, "other", 2, true, 3.);
+    let paired = dir.join("paired");
+    let args = json!({"dir":dir.join("original"), "expected_results_sha256":signature,
+        "other_dirs":[dir.join("other"),dir.join("control"),paired]});
+    let report = || call(&s, "run_pairs", args.clone()).unwrap()["report"].clone();
+    let result = report();
+    let metrics = result["metrics"].as_array().unwrap();
+    assert_eq!(metrics.len(), 19);
+    assert_eq!(result["hpms_compared_sections"], 1);
+    for m in metrics {
+        assert_eq!(m["paired"], 2, "{}", m["key"]);
+        assert!(m["summary"].is_object());
+        for row in m["values"].as_array().unwrap() {
+            for cell in ["borrowed", "adjusted", "change"] {
+                assert!(row[cell].is_number(), "{} {cell}", m["key"]);
+            }
+        }
+    }
+    let metric = |r: &Value, key: &str| {
+        r["metrics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["key"] == key)
+            .unwrap()
+            .clone()
+    };
+    let transit = metric(&result, "transit_share_pct");
+    assert_eq!(transit["values"][0]["change"], -1.);
+    assert_eq!(transit["summary"]["mean_change"], -0.5);
+    assert_eq!(
+        metric(&result, "gap.commute_mode.transit")["values"][0]["change"],
+        10.
+    );
+    assert_eq!(
+        metric(&result, "hpms_percent_rmse")["summary"]["mean_change"],
+        5.
+    );
+    let read = || call(&s, "run_results", json!({"dir":paired})).unwrap();
+    assert_eq!(read()["transit_share"], 0.);
+    // Simulate older, internally consistent files with incomplete measurements.
+    let mut summary = read_json(&paired.join("summary.json")).unwrap();
+    summary["mode_shares"]
+        .as_object_mut()
+        .unwrap()
+        .remove("person_trips_by_mode");
+    write_json(&paired.join("summary.json"), &summary);
+    let mut check = read_json(&paired.join("reality_check.json")).unwrap();
+    check["comparisons"][2]["key"] = json!("renamed_distance");
+    write_json(&paired.join("reality_check.json"), &check);
+    tm_run::outputs::write_manifest_for(&paired).unwrap();
+    let missing = report();
+    assert!(read()["transit_share"].is_null());
+    for key in ["gap.commute_distance.mean_straight", "transit_share_pct"] {
+        let m = metric(&missing, key);
+        assert_eq!(m["paired"], 1);
+        assert!(m["summary"].is_null());
+        assert!(m["values"][0]["change"].is_null());
+    }
+    assert_eq!(metric(&missing, "hpms_percent_rmse")["paired"], 2);
+    // Equal numbers from different releases are still different evidence.
+    check["comparisons"][0]["sources"][0]["vintage"] = json!("2021 to 2025");
+    // An earlier app could mark a later comparison as fitted by key alone.
+    check["comparisons"][0]["target"] = json!("Original fitted target");
+    check["adjustment"] = json!({"summary":[],"targets":["vehicles_available"],"checks":[]});
+    write_json(&paired.join("reality_check.json"), &check);
+    tm_run::outputs::write_manifest_for(&paired).unwrap();
+    let old = read();
+    assert!(old["reality_check"]["comparisons"][0]["target"].is_null());
+    assert_eq!(
+        old["reality_check"]["adjustment"]["unconfirmed_targets"],
+        json!(["vehicles_available"])
+    );
+    assert_eq!(
+        read_json(&paired.join("reality_check.json")).unwrap(),
+        check
+    );
+    assert!(
+        call(&s, "run_pairs", args)
+            .unwrap_err()
+            .contains("observed target")
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn paired_export_checks_the_other_runs_again_even_if_the_open_run_is_unchanged() {
     let dir = scratch("paired-export");
     let s = app(&dir);
     let make = |name: &str, seed: u32, adjusted: bool, trips: f64| {
-        let run = dir.join(name);
-        write_run_json(&run, &["50007".into()], seed, tm_run::BUILD_ID);
-        write_results(&run, "Example");
-        for file in [
-            "README.txt",
-            "results/trips.csv",
-            "results/link_volumes.csv",
-            "inputs/network_links.csv",
-            "inputs/zone_crosswalk.csv",
-            "inputs/households.csv",
-            "inputs/persons.csv",
-            "inputs/land_use.csv",
-            "inputs/zone_connectors.csv",
-            "inputs/skims_summary.csv",
-        ] {
-            std::fs::write(run.join(file), "example").unwrap();
-        }
-        let mut settings = read_json(&run.join("run.json")).unwrap();
-        settings["model_pack"]["sha256_of_files"] = json!("a".repeat(64));
-        settings["feedback"] = json!({});
-        settings["include_private_schools"] = json!(false);
-        let mut summary = read_json(&run.join("summary.json")).unwrap();
-        summary["seed"] = json!(seed);
-        summary["totals"]["trips_per_person"] = json!(trips);
-        if adjusted {
-            settings["constant_adjustment"] = json!({"max_updates":5});
-            summary["constant_adjustment"] = json!({"settings":settings["constant_adjustment"]});
-        }
-        write_json(&run.join("run.json"), &settings);
-        write_json(&run.join("summary.json"), &summary);
-        write_json(&run.join("reality_check.json"), &json!({"comparisons":[]}));
-        let mut sources = read_json(&run.join("provenance.json")).unwrap();
-        sources["ledger"]["records"][0]["sha256"] = json!("b".repeat(64));
-        sources["ledger"]["records"][0]["size_bytes"] = json!(3);
-        write_json(&run.join("provenance.json"), &sources);
-        tm_run::outputs::write_manifest_for(&run).unwrap()
+        paired_study(&dir, name, seed, adjusted, trips)
     };
     let signature = make("original", 1, false, 2.);
     make("paired", 1, true, 2.25);

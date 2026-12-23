@@ -357,7 +357,7 @@ function stationTable(pairing: RunResults["through_pairing"]): HTMLElement {
       text: `The model paired ${fixed(pairing.paired_ends, 1)} of ${fixed(pairing.target_ends, 1)} assumed daily through crossings. The remaining ${fixed(gap, 1)} stayed available for other traffic. Check the station pairs before interpreting local travel.` }),
     el("details", { class: "through-stations" },
       el("summary", { text: "How the model paired through traffic" }),
-      el("p", { text: "A through trip needs an entry and an exit. The model sets a target at each station using assumptions about the road and region. A high target at one gate can exceed what eligible partners can accommodate. Check road classes, travel directions and competing routes." }),
+      el("p", { text: "A through trip needs an entry and an exit. The model sets a target at each station using assumptions about the road and region. A high target at one gate can exceed what eligible partners can accommodate. The model excludes lower road classes from through pairs. Check for short routes it may have missed, the direction of each crossing and competing roads." }),
       el("p", { class: "hint", text: "Each paired trip appears twice, once at each station. The first column of numbers includes all traffic used to estimate demand. The other columns describe through traffic only. These targets are model assumptions. Actual vehicle paths require separate evidence." }),
       scrollTable(table, caption),
       el("p", { class: "hint", text: "Source · results/external_stations.csv. The largest unpaired totals appear first. See volume_source in the file for individual counts and estimates." })));
@@ -445,6 +445,11 @@ export function renderCheckPanel(panel: HTMLElement, r: RunResults, inspect: Ins
   }
   if (check.adjustment && !adjusted) {
     parts.push(el("p", { class: "notice", text: "This model used local adjustment targets. The summary lacks the measurements needed to assess final fit." }));
+  }
+  const uncertain = check.adjustment?.unconfirmed_targets ?? [];
+  if (uncertain.length) {
+    const titles = uncertain.map(key => comparisons.find(c => c.key === key)?.title ?? key.replaceAll("_", " "));
+    parts.push(el("p", { class: "notice", text: `The original source, year or target values could not be confirmed for ${titles.join(", ")}. These observations may overlap the adjustment data. Do not use them as independent validation.` }));
   }
   comparisons.forEach((c, i) => parts.push(comparisonNode(c, i, inspect)));
 

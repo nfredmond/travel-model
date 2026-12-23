@@ -17,8 +17,7 @@ function comparisonTable(base: RunResults, current: RunResults): HTMLElement {
   total("People simulated", "persons_simulated");
   total("Resident person trips", "person_trips");
   total("Average trip length, miles", "average_trip_miles", 2);
-  row("Transit share of person trips, %", comparisonValues(base.summary.mode_shares?.person_trips?.transit,
-    current.summary.mode_shares?.person_trips?.transit, 2, 100));
+  row("Transit share of person trips, %", comparisonValues(base.transit_share, current.transit_share, 2, 100));
   row("Vehicle trips in the final assignment", comparisonValues(dailyRoadDemand(base.summary), dailyRoadDemand(current.summary), 0));
   row("Vehicle miles inside the region, all traffic", comparisonValues(allTrafficMiles(base.summary), allTrafficMiles(current.summary), 0));
   total("Vehicle miles per person, all traffic", "vehicle_miles_per_person_inside_region_all_traffic", 2);

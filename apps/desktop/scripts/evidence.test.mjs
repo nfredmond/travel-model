@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { boundaryExposure, countyJobs, fitNotes, fitLine, pairSelection, throughShortfall, zeroMismatch } from "../src/evidence.ts";
+import { assignmentExclusions, boundaryExposure, countyJobs, fitNotes, fitLine, gapCoverage, pairNumber, pairSelection, throughShortfall, zeroMismatch } from "../src/evidence.ts";
 import { missingTerms } from "../src/dom.ts";
 import { filterCounties } from "../src/map-labels.ts";
 
@@ -83,14 +83,42 @@ test("a road with positive counts and no assigned vehicles stays distinct from m
   for (const modeled of [null, 0]) assert.equal(zeroMismatch({ modeled, weekday_vehicles: 0 }), null);
 });
 
+test("exclusion notice counts roads and observations without repeating class totals", () => {
+  const two = { road_class: null, unassignable_links: 1, unassignable_observations: 2 };
+  const one = { road_class: null, unassignable_links: 1, unassignable_observations: 1 };
+  assert.equal(assignmentExclusions([]), "");
+  assert.match(assignmentExclusions([one]), /1 counted road\. .*1 observation there/);
+  assert.match(assignmentExclusions([two, { ...two, road_class: "collector" }, one]),
+    /2 counted roads\. .*3 observations there/);
+});
+
 test("paired review requires distinct seeds and both settings for each seed", () => {
   const a = { seed: 0 }, b = { seed: 0, constants_adjusted: true };
   const c = { seed: 7, constants_adjusted: false }, d = { seed: 7, constants_adjusted: true };
   for (const invalid of [[], [a], [a, b], [a, b, c], [a, b, c, c], [d, a, b, d],
     [a, b, c, d, {}], [a, b, c, d, { seed: 2 ** 54 }]]) assert.equal(pairSelection(invalid).ready, false);
   assert.equal(pairSelection([b, c, a, d]).ready, true);
+  assert.match(pairSelection([a, b, c, d], 6).text, /2 other listed runs.*not selected/);
+  assert.match(pairSelection([a, b, c, d], 5).text, /1 other listed run .*was not selected/);
+  assert.doesNotMatch(pairSelection([a, b, c, d], 4).text, /not selected/);
   assert.match(pairSelection([a, b, c]).text, /7 \(adjusted\)/);
   assert.match(pairSelection([b, d, c]).text, /0 \(borrowed\)/);
+});
+
+test("paired results preserve the direction of changes smaller than the displayed precision", () => {
+  assert.equal(pairNumber(.0002, true), "+0.00020");
+  assert.equal(pairNumber(-.0002, true), "−0.00020");
+  assert.equal(pairNumber(-0, true), "0.000");
+  assert.equal(pairNumber(null, true), "n/a");
+  assert.equal(pairNumber(1200.75, true), "+1,200.750");
+});
+
+test("unavailable target changes cannot support a favorable comparison", () => {
+  const targets = Array.from({ length: 11 }, () => ({ paired: 0 }));
+  assert.match(gapCoverage(targets, 2), /No target changes are available/);
+  targets[0].paired = 1;
+  assert.match(gapCoverage(targets, 2), /21 of 22/);
+  assert.equal(gapCoverage(targets.map(() => ({ paired: 2 })), 2), "");
 });
 
 test("resident and workplace denominators differ and keep source gaps", () => {
