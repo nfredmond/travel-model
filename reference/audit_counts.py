@@ -136,6 +136,7 @@ def comparison(run, csv_file, report):
     boundary_ways = {int(way) for road in rows(network) if int(road["link_id"]) in crossings
                      for way in road["osm_way_ids"].split(";")}
     groups, lines = defaultdict(list), defaultdict(list)
+    unavailable = defaultdict(list)
     matched = 0
     for index, (raw, row) in enumerate(zip(data, report["rows"], strict=True), 1):
         require(all(row[k] == v for k, v in raw.items()), f"Different input at observation {index}")
@@ -152,11 +153,12 @@ def comparison(run, csv_file, report):
         require(assignable is not False or float(road["daily_total"]) == 0,
                 f"Traffic on an unavailable link at observation {index}")
         require(row["assignable"] is assignable, f"Assignment flag at observation {index}")
-        ok = bool(road and link and assignable is not False and link["inside_region"] == "true"
+        eligible = bool(road and link and link["inside_region"] == "true"
                   and (direction == "AB" or link["two_way"] == "true")
                   and (role != "holdout" or station is None)
                   and all(raw[k] == int(link[k]) == int(road[k]) for k in ("a_node", "b_node"))
                   and raw["osm_way_id"] in map(int, link["osm_way_ids"].split(";")))
+        ok = eligible and assignable is not False
         require((row["excluded"] is None) == ok and (ok or bool(row["excluded"])),
                 f"Inconsistent match at observation {index}")
         actual = raw["weekday_vehicles"]
@@ -173,6 +175,8 @@ def comparison(run, csv_file, report):
         basis = "two_way" if direction == "total" else "directional"
         for road_class in {None, kind}:
             groups[role, basis, road_class].append((actual, expected))
+            if eligible and assignable is False:
+                unavailable[role, basis, road_class].append(i)
         if raw["screenline"]:
             lines[role, raw["screenline"], raw["date"]].append((actual, expected))
     require(report["matched"] == matched, "Wrong match count")
@@ -181,6 +185,11 @@ def comparison(run, csv_file, report):
         for rec in saved:
             key = tuple(rec[k] for k in fields)
             require(key in items, "Duplicate or unexpected group")
+            if items is groups:
+                ids = unavailable[key]
+                require(rec.get("unassignable_links") == len(set(ids))
+                        and rec.get("unassignable_observations") == len(ids),
+                        "Wrong number of excluded links or movements outside assignment")
             check_stats(rec, items.pop(key), line=items is lines)
         require(not items, "Missing group")
     return {"observations": len(data), "matched": matched, "summaries": len(report["summaries"]),

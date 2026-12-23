@@ -231,6 +231,8 @@ fn read_stations(path: &Path, expected: Option<u64>) -> Result<BTreeMap<i64, (i6
     Ok(crossings)
 }
 
+const UNASSIGNABLE: &str = "Outside the connected assignment network. The model can assign no trips here. This count is excluded from error statistics.";
+
 fn match_count(
     c: Count,
     roads: &BTreeMap<i64, Road>,
@@ -247,7 +249,6 @@ fn match_count(
         Some(r) if !r.ways.contains(&c.osm_way_id) => {
             Err("OSM way differs from the saved network.")
         }
-        Some(r) if r.assignable == Some(false) => Err("Outside the connected assignment network."),
         Some(r) if !r.inside_region => {
             Err("Outside the region. The network buffer is for routing.")
         }
@@ -262,6 +263,12 @@ fn match_count(
             }
             Direction::Total => Ok(r.daily_total),
         },
+    };
+    // Count a confirmed assignment exclusion only after checking the
+    // location, study area, role and requested direction.
+    let value = match (value, road) {
+        (Ok(_), Some(r)) if r.assignable == Some(false) => Err(UNASSIGNABLE),
+        (other, _) => other,
     };
     let obs = f64::from(c.weekday_vehicles);
     let modeled = value.ok();
@@ -384,6 +391,7 @@ pub fn compare(
         notes: vec![
             "Daily vehicles. Signed differences are model minus observed. The denominator for percent RMSE is mean observed volume. Zero denominators are unavailable. Excluded rows do not enter the statistics.",
             "Each record has equal weight. The two directions at a site are related observations. Keep these measures separate from two-way link totals.",
+            "Review excluded roads before using the error statistics. Counts on identified roads that cannot carry modeled trips are omitted. The reported errors can understate problems with the network.",
             "If assignable is unknown, this older study cannot distinguish an unused road from a road outside the assignment network. Review zeros before drawing conclusions.",
             "Roles come from the supplied file. This comparison fits no parameters and cannot verify independence. Do not tune on holdouts. Check shared sources, nearby roads, group definitions and prior use.",
             "A holdout on a boundary station link is excluded. Other links sharing an OpenStreetMap way with a station are flagged for review. Shared geometry alone cannot establish whether the same observation was used.",

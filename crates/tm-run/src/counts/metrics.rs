@@ -4,7 +4,7 @@
 
 use super::{Direction, Role, Row};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -20,6 +20,10 @@ pub struct Summary {
     pub road_class: Option<String>,
     pub submitted: usize,
     pub matched: usize,
+    /// Otherwise eligible movements where the model cannot assign trips.
+    pub unassignable_observations: usize,
+    /// Two directions on a single counted link contribute one link.
+    pub unassignable_links: usize,
     pub mean_observed: Option<f64>,
     pub mean_modeled: Option<f64>,
     pub mean_bias: Option<f64>,
@@ -46,6 +50,8 @@ pub struct Screenline {
 struct Sums {
     submitted: usize,
     matched: usize,
+    unassignable_observations: usize,
+    unassignable_links: BTreeSet<i64>,
     observed: f64,
     modeled: f64,
     residual: f64,
@@ -56,6 +62,10 @@ struct Sums {
 impl Sums {
     fn add(&mut self, row: &Row) {
         self.submitted += 1;
+        if row.excluded == Some(super::UNASSIGNABLE) {
+            self.unassignable_observations += 1;
+            self.unassignable_links.insert(row.count.link_id);
+        }
         if let Some(model) = row.modeled {
             let obs = f64::from(row.count.weekday_vehicles);
             let e = model - obs;
@@ -79,6 +89,8 @@ impl Sums {
             road_class,
             submitted: self.submitted,
             matched: self.matched,
+            unassignable_observations: self.unassignable_observations,
+            unassignable_links: self.unassignable_links.len(),
             mean_observed,
             mean_modeled: average(self.modeled),
             mean_bias: average(self.residual),

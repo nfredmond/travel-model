@@ -241,6 +241,25 @@ fn keep_mismatches_and_suppress_incomplete_screenlines() {
 }
 
 #[test]
+fn count_unassignable_roads_once_without_counting_location_errors() {
+    let (root, _) = study("unassignable");
+    let line = "Z,State,2025-01-14,24,west,,holdout,66,6,9,10,AB,310";
+    let r = review(&root, &[A, line, &line.replace("AB,310", "BA,290")]);
+    let total = r.summaries.iter().find(|s| s.road_class.is_none()).unwrap();
+    let saved = serde_json::to_value(total).unwrap();
+    assert_eq!((total.submitted, total.matched), (3, 1));
+    assert_eq!(saved["unassignable_links"], 1);
+    assert_eq!(saved["unassignable_observations"], 2);
+    assert_eq!(total.rmse, Some(10.));
+    assert!(r.rows[1].excluded.unwrap().contains("no trips"));
+    let wrong = review(&root, &[&line.replace("66,6", "67,6")]);
+    let saved = serde_json::to_value(&wrong.summaries[0]).unwrap();
+    assert_eq!(saved["unassignable_links"], 0);
+    assert_eq!(saved["unassignable_observations"], 0);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn zero_counts_stay_in_absolute_errors_and_different_units_stay_separate() {
     let (root, _) = study("zero");
     let r = review(
