@@ -4,14 +4,15 @@
 
 import { call, type ProvenanceRecord, type RunEntry, type RunNotice, type RunResults, type RunSummary } from "./api";
 import { barChart, convergenceChart } from "./charts";
-import { byId, bytes, count, day, duration, el, fill, fixed, headRow, percent, plural, scrollTable, termsSummary, utcMinute, vintage } from "./dom";
+import { byId, bytes, count, day, duration, el, fill, fixed, headRow, percent, plural, scrollTable, sharingNotice, termsSummary, utcMinute, vintage } from "./dom";
 import { assignmentLabel, checkedFiles, convergenceMessage, dailyRoadDemand, feedbackChange, inputVintages, metTarget, modelStatus, rampDifference, residentBasis, samplePercent, verifiedConvergence } from "./diagnostics";
 import { ROAD_PERIODS, roadRatio, routeLabel } from "./map-labels";
 import { renderLedger, type Ledger } from "./ledger";
 import { renderCheckPanel, type InspectRoad } from "./results-check";
 import { renderCountsPanel } from "./results-counts";
-import { fitLine } from "./evidence";
+import { boundaryExposure, fitLine } from "./evidence";
 import { comparisonPanel } from "./results-compare";
+import { pairsPanel } from "./results-pairs";
 import { mapsPanelShown, releaseMapsPanel, renderMapsPanel, showRouteExample } from "./results-maps";
 
 const STORAGE_KEY = "tm-results-dir";
@@ -183,6 +184,7 @@ function renderOverview(panel: HTMLElement, r: RunResults): void {
     fit ? el("p", {}, el("strong", { text: "Adjustment after feedback. " }), fitLine(fit) + ". These targets guided adjustment. Use separate observations to evaluate accuracy.") : null,
     el("div", { class: "actions" }, diagnostics, r.integrity.verified ? local : null),
     r.integrity.verified ? comparisonPanel(r) : null,
+    r.integrity.verified ? pairsPanel(r) : null,
     el("p", { class: "hint", text: "The model first assigns residents activity locations inside the region. Person trips, mode shares and trip distances describe those choices. Road volumes and transit boardings reflect later adjustments for work outside the region." }),
     scrollTable(table, caption),
     el("p", {
@@ -460,7 +462,14 @@ function travelSections(s: RunSummary): HTMLElement[] {
       );
     }
     const facts: string[] = [];
-    if (ex.stations !== undefined) facts.push(`The model uses ${plural(ex.stations, "boundary station", "boundary stations")}, including ${count(ex.stations_with_hpms_count ?? 0)} with a federal highway count. The counts and estimates used to size demand total ${fixed(ex.station_daily_volume ?? 0, 0)} crossings per day. A through trip crosses twice.`);
+    const boundary = boundaryExposure(ex);
+    if (ex.stations !== undefined) {
+      const counted = boundary.counted ? `, including ${count(boundary.counted.counted)} with a federal highway count` : "";
+      facts.push(`The model uses ${plural(ex.stations, "boundary station", "boundary stations")}${counted}.`);
+    }
+    if (boundary.stationVolume !== null) {
+      facts.push(`The counts and estimates used to size demand total ${fixed(boundary.stationVolume, 0)} crossings per day. A through trip crosses twice.`);
+    }
     const work = numberOf(ex.resident_vehicle_trips_removed_from_work_tours);
     const nonwork = numberOf(ex.resident_vehicle_trips_removed_from_nonwork_tours?.removed);
     if (work !== null && nonwork !== null) {
@@ -766,6 +775,7 @@ function renderSources(panel: HTMLElement, r: RunResults): void {
   panel.replaceChildren(
     heading("Data sources"),
     el("p", { class: "lead", text: r.provenance.about ?? "" }),
+    ...sharingNotice(records),
     el("p", { class: "hint", text: "The year or period can refer to observations, a transit service period or a file version. For some catalogs it is the date the app retrieved the list. Open Details for the basis of each date." }),
     records.length > 0 ? sourceTable(records) : el("p", { text: "The run recorded no dataset." }),
     el("p", { class: "hint", text: "The run folder stores these records in provenance.json." }),

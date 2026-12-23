@@ -886,6 +886,8 @@ impl AppState {
             "counts_prepare" => self.counts_prepare(args),
             "run_counts" => self.run_counts(args, false),
             "run_export_counts" => self.run_counts(args, true),
+            "run_pairs" => self.run_pairs(args, false),
+            "run_export_pairs" => self.run_pairs(args, true),
             "run_geojson" => self.run_geojson(args),
             "run_show_folder" => self.run_show_folder(args),
             "run_export_image" => self.run_export_image(args),
@@ -1642,16 +1644,70 @@ impl AppState {
             Some(expected),
         )
         .map_err(|e| e.to_string())?;
-        let mut bytes = serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?;
+        if save && args.get("map_role").is_some() {
+            let (role, name) = match arg_str(args, "map_role")? {
+                "calibration" => (tm_run::counts::Role::Calibration, "weekday-calibration"),
+                "holdout" => (tm_run::counts::Role::Holdout, "weekday-holdout"),
+                _ => return Err("Choose either calibration or holdout links.".into()),
+            };
+            Self::checked_report(&report, args)?;
+            let layer = tm_run::counts::geojson(&dir, &report, role).map_err(|e| e.to_string())?;
+            let bytes = serde_json::to_vec(&layer).map_err(|e| e.to_string())?;
+            return Self::save_export(&dir, name, "geojson", &bytes);
+        }
+        Self::comparison_result(&dir, "weekday-counts", &report, args, save)
+    }
+
+    fn run_pairs(&self, args: &Value, save: bool) -> Result<Value, String> {
+        let (dir, folder) = self.run_dir(args)?;
+        let expected = arg_str(args, "expected_results_sha256")?;
+        let others = args["other_dirs"]
+            .as_array()
+            .ok_or("Select the remaining run folders for the paired review.")?;
+        if !folder.finished || others.len() < 3 || others.len().is_multiple_of(2) {
+            return Err("Select at least two complete pairs of finished runs.".into());
+        }
+        let mut paths = vec![dir.clone()];
+        for other in others {
+            let (path, entry) = self.run_dir(&json!({"dir":other}))?;
+            if !entry.finished {
+                return Err("All selected runs must be finished.".into());
+            }
+            paths.push(path);
+        }
+        let report =
+            tm_run::replicates::compare(&paths, Some(expected)).map_err(|e| e.to_string())?;
+        Self::comparison_result(&dir, "adjustment-pairs", &report, args, save)
+    }
+
+    fn report_bytes(report: &impl Serialize) -> Result<(Vec<u8>, String), String> {
+        let mut bytes = serde_json::to_vec_pretty(report).map_err(|e| e.to_string())?;
         bytes.push(b'\n');
         let hash = tm_data::sha256::sha256_hex(&bytes);
-        if !save {
-            return Ok(json!({"report":report,"report_sha256":hash}));
-        }
+        Ok((bytes, hash))
+    }
+
+    fn checked_report(report: &impl Serialize, args: &Value) -> Result<Vec<u8>, String> {
+        let (bytes, hash) = Self::report_bytes(report)?;
         if hash != arg_str(args, "report_sha256")? {
             return Err("The comparison changed. Review it again before exporting.".into());
         }
-        Self::save_export(&dir, "weekday-counts", "json", &bytes)
+        Ok(bytes)
+    }
+
+    fn comparison_result(
+        dir: &Path,
+        name: &str,
+        report: &impl Serialize,
+        args: &Value,
+        save: bool,
+    ) -> Result<Value, String> {
+        if !save {
+            let (_, hash) = Self::report_bytes(report)?;
+            return Ok(json!({"report":report,"report_sha256":hash}));
+        }
+        let bytes = Self::checked_report(report, args)?;
+        Self::save_export(dir, name, "json", &bytes)
     }
 
     /// Saves a map image the page drew into the run folder's `exports`

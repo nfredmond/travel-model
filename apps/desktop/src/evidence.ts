@@ -2,6 +2,14 @@ import type { FitRow, RunSummary, StageFit } from "./api";
 
 type External = RunSummary["external_and_trucks"];
 
+/** Use the original movement. An excluded movement has no modeled value. */
+export function zeroMismatch(row: { modeled: number | null; weekday_vehicles: number }) {
+  if (row.modeled === null) return null;
+  if (row.modeled === 0 && row.weekday_vehicles > 0) return "no-flow";
+  if (row.weekday_vehicles === 0 && row.modeled > 0) return "no-counted-vehicles";
+  return null;
+}
+
 function known(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
@@ -20,7 +28,13 @@ export function boundaryExposure(ex: External | null) {
   const coverage = c?.basis;
   const counted = ex?.stations_with_hpms_count;
   const stations = ex?.stations;
+  const stationVolume = known(ex?.station_daily_volume) ? ex.station_daily_volume : null;
+  const through = known(ex?.through_vehicle_trips) ? ex.through_vehicle_trips : null;
   return {
+    stationVolume, through,
+    noThrough: known(stations) && stations > 0 && stationVolume !== null && stationVolume > 0 && through === 0,
+    nonwork: known(ex?.nonwork_crossing_vehicle_trips) ? ex.nonwork_crossing_vehicle_trips : null,
+    trucks: known(ex?.truck_trips_crossing_edge) ? ex.truck_trips_crossing_edge : null,
     residents: coverage?.outbound_read ? share(out) : null,
     jobs: coverage ? share(incoming) : null,
     counted: known(counted) && known(stations) && counted <= stations && stations > 0 ? { counted, stations } : null,
@@ -32,6 +46,8 @@ export function boundaryExposure(ex: External | null) {
     unzoned: known(c?.jobs_without_zone) ? c.jobs_without_zone : null,
   };
 }
+
+export const NO_THROUGH_NOTE = "The model includes traffic at the boundary but estimates no trips passing through the region. Check road classes and through targets in results/external_stations.csv. Only freeways and principal arterials can form through pairs. A zero estimate does not establish that no vehicles pass through.";
 
 export function fitLine(fit: StageFit): string {
   return `${fit.within} within tolerance, ${fit.outside} outside, ${fit.unavailable} unavailable`;
@@ -59,3 +75,29 @@ export const SOURCE_ROLE: Record<string, string> = {
   traffic_volumes: "The model uses some HPMS counts at the boundary. Other sections can contribute to class medians. A modeled weekday differs from annual average daily traffic, which includes weekends.",
   transit: "Compare agency coverage and the service period first. Scheduled service, passenger trips and boardings measure different things.",
 };
+
+type Choice = { seed?: number; constants_adjusted?: boolean };
+
+/** Catch omissions and duplicate roles while the user is choosing runs.
+ * Rust verifies the evidence and rebuilds every pair on submit and save. */
+export function pairSelection(choices: Choice[]): { ready: boolean; text: string } {
+  const seeds = new Map<number, Set<boolean>>();
+  for (const choice of choices) {
+    const seed = choice.seed;
+    if (seed === undefined || !Number.isSafeInteger(seed) || seed < 0) {
+      return { ready: false, text: "Use runs with known whole-number seeds the app can represent exactly." };
+    }
+    const roles = seeds.get(seed) ?? new Set<boolean>();
+    const adjusted = choice.constants_adjusted === true;
+    if (roles.has(adjusted)) {
+      return { ready: false, text: `Seed ${seed} has two ${adjusted ? "adjusted" : "borrowed"} runs. Select just one.` };
+    }
+    roles.add(adjusted);
+    seeds.set(seed, roles);
+  }
+  const missing = [...seeds].filter(([, roles]) => roles.size === 1)
+    .map(([seed, roles]) => `${seed} (${roles.has(true) ? "borrowed" : "adjusted"})`);
+  if (missing.length) return { ready: false, text: `Still needed for seed ${missing.join(", ")}.` };
+  if (seeds.size < 2) return { ready: false, text: "Include a second seed to see how the change varies." };
+  return { ready: true, text: `${seeds.size} complete pairs selected. The app will verify every folder and check for differences in inputs.` };
+}

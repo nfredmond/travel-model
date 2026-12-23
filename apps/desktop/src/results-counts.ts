@@ -3,6 +3,7 @@
 import { call, type RunResults } from "./api";
 import { count, el, fill, fixed, headRow, scrollTable } from "./dom";
 import { convergenceMessage, verifiedConvergence } from "./diagnostics";
+import { boundaryExposure, NO_THROUGH_NOTE, zeroMismatch } from "./evidence";
 import type { InspectRoad } from "./results-check";
 
 const HEADER = "site,source,date,hours,group,screenline,role,osm_way_id,link_id,a_node,b_node,direction,weekday_vehicles";
@@ -17,6 +18,7 @@ type Plan = { rows: Observation[]; csv_sha256: string; calibration: number; hold
 type Row = Observation & {
   road_name: string | null; road_ref: string | null; road_class: string | null;
   assignable: boolean | null; boundary_station: number | null; boundary_source: string | null;
+  shared_boundary_ways: number[];
   modeled: number | null; difference: number | null; percent_difference: number | null;
   excluded: string | null;
 };
@@ -47,7 +49,9 @@ function message(e: unknown): string {
 }
 
 function numeric(n: number | null, percent = false): HTMLTableCellElement {
-  return el("td", { class: "num", text: n === null ? "n/a" : fixed(n, 1) + (percent ? "%" : "") });
+  if (n === null) return el("td", { class: "num", text: "n/a" });
+  const text = Math.abs(n) > 0 && Math.abs(n) < 0.05 ? (n < 0 ? ">−0.1 and <0" : "<0.1") : fixed(n, 1);
+  return el("td", { class: "num", text: text + (percent ? "%" : "") });
 }
 
 function label(text: string, sub = ""): HTMLTableCellElement {
@@ -89,7 +93,8 @@ function planTable(plan: Plan): HTMLElement {
       cell(String(x.osm_way_id)), cell(String(x.link_id)), cell(`${x.a_node} to ${x.b_node}`), cell(x.direction), numeric(x.weekday_vehicles)]);
 }
 
-function roleReview(report: Report, role: Role, inspect: InspectRoad): HTMLElement {
+function roleReview(answer: Answer, role: Role, inspect: InspectRoad, request: Request): HTMLElement {
+  const { report, report_sha256 } = answer;
   const title = role === "holdout" ? "Holdout" : "Calibration";
   const rows = report.rows.filter(x => x.role === role);
   const matched = rows.filter(x => x.modeled !== null);
@@ -101,9 +106,33 @@ function roleReview(report: Report, role: Role, inspect: InspectRoad): HTMLEleme
   ];
   if (matched.some(x => x.assignable === null)) parts.push(el("p", { class: "notice",
     text: "This study predates the road eligibility flag. A zero can also mean the road could not carry assigned trips. Check the network before interpreting it." }));
+  const unused = matched.filter(x => zeroMismatch(x) === "no-flow");
+  if (unused.length) parts.push(el("p", { class: "notice",
+    text: `The model assigned no vehicles to ${count(unused.length)} ${unused.length === 1 ? "movement" : "movements"} with positive counts. Check the road, direction, zone connections and competing routes before adjusting travel behavior. These differences remain in the statistics.` }));
   if (matched.some(x => x.boundary_station !== null)) parts.push(el("p", { class: "notice",
     text: "This set includes a boundary station. Counts there may already influence the model." }));
+  const nearby = matched.filter(x => x.boundary_station === null && x.shared_boundary_ways.length);
+  if (nearby.length) parts.push(el("p", { class: "notice",
+    text: `Observations on roads that share an OpenStreetMap way with a boundary station · ${count(nearby.length)}. Check for prior use of these counts before interpreting them.` }));
   if (matched.length) {
+    const save = button(`Save matched ${role} links as GeoJSON`);
+    const status = el("p", { class: "hint url", attrs: { role: "status" } });
+    save.addEventListener("click", async () => {
+      save.disabled = true;
+      status.className = "hint url";
+      status.textContent = "Rechecking the report and road geometry…";
+      try {
+        const result = await call<{ path: string }>("run_export_counts", { ...request, report_sha256, map_role: role });
+        status.textContent = "Saved " + result.path;
+      } catch (e) {
+        status.className = "notice url";
+        status.textContent = message(e);
+      } finally {
+        save.disabled = false;
+      }
+    });
+    parts.push(el("div", { class: "actions" }, save), status,
+      el("p", { class: "hint", text: "The layer contains site labels, sources and matched road segments. It does not locate the counter. AB and BA lines follow travel direction and can overlap. Filter by direction in GIS. Check reuse rights before sharing." }));
     parts.push(table(`${title} errors by road class · vehicles per weekday`,
       ["Coverage", "#Matched / listed", "#Mean observed", "#Mean model", "#Mean bias", "#Bias %", "#MAE", "#RMSE", "#RMSE %"],
       summaries, s => [
@@ -122,6 +151,12 @@ function roleReview(report: Report, role: Role, inspect: InspectRoad): HTMLEleme
   parts.push(table(`${title} sites · exclusions first, then largest absolute differences`,
     ["Site and source", "Road and movement", "#Observed", "#Model", "#Difference", "#Difference %", "Match and map"], sorted, x => {
       const detail = cell(x.excluded ?? (x.boundary_station !== null ? `Station ${x.boundary_station}. ${x.boundary_source}` : "Matched"));
+      const zero = zeroMismatch(x);
+      if (zero) detail.append(el("strong", { class: "block", text: zero === "no-flow"
+        ? "No vehicles assigned" : "Observed zero. Check the count and road access." }));
+      if (!x.excluded && x.boundary_station === null && x.shared_boundary_ways.length) {
+        detail.append(el("small", { class: "block", text: `Shared with a boundary station · OSM ${x.shared_boundary_ways.join(", ")}` }));
+      }
       if (x.road_class) {
         const locate = button(`Show link ${x.link_id}`);
         locate.setAttribute("aria-label", `Show link ${x.link_id} for ${x.site}, ${x.direction}, on the map`);
@@ -164,14 +199,14 @@ function review(answer: Answer, request: Request, inspect: InspectRoad): HTMLEle
       el("p", { class: "url", text: `Report SHA-256 · ${report_sha256}` }),
     ));
   if (report.rows.some(x => x.role === "calibration")) {
-    box.append(el("h4", { text: "Calibration observations" }), roleReview(report, "calibration", inspect));
+    box.append(el("h4", { text: "Calibration observations" }), roleReview(answer, "calibration", inspect, request));
   }
   if (report.rows.some(x => x.role === "holdout")) {
     const reveal = el("details", { class: "holdout" },
       el("summary", { text: "Review holdout observations" }),
       el("p", { text: "The file declares these roles. The software cannot establish that the sites were independently withheld. If you change the model after inspecting these differences, reserve new observations for validation." }));
     reveal.addEventListener("toggle", () => {
-      if (reveal.open && !reveal.querySelector(".count-results")) reveal.append(roleReview(report, "holdout", inspect));
+      if (reveal.open && !reveal.querySelector(".count-results")) reveal.append(roleReview(answer, "holdout", inspect, request));
     });
     box.append(el("p", { class: "notice", text: "Keep holdout results closed until you finish calibration and freeze the model. A revised model needs a new independent check." }), reveal);
   }
@@ -284,6 +319,8 @@ export function renderCountsPanel(panel: HTMLElement, r: RunResults, inspect: In
   const c = r.summary.convergence;
   fill(panel, heading, el("p", { class: "lead", text: "Compare 24-hour road counts with one modeled weekday. This review does not adjust the model." }),
     !verifiedConvergence(c) ? el("p", { class: "notice", text: convergenceMessage(c) }) : null,
+    boundaryExposure(r.summary.external_and_trucks).noThrough
+      ? el("p", { class: "notice", text: NO_THROUGH_NOTE }) : null,
     el("div", { class: "count-input" },
       el("div", { class: "count-fields" },
         el("label", { text: "Choose a local CSV file", attrs: { for: "count-file" } }), file,

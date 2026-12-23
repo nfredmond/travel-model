@@ -1430,6 +1430,14 @@ fn local_counts_review_roles_first_and_export_only_the_exact_report() {
     .unwrap();
     std::fs::write(run.join("results/link_volumes.csv"),
         "link_id,a_node,b_node,two_way,name,ref,class,inside_region,daily_ab,daily_ba,daily_total\n1,2,3,true,Main,,local,true,50,100,150\n").unwrap();
+    write_json(
+        &run.join("results/link_volumes.geojson"),
+        &json!({
+            "type":"FeatureCollection", "attribution":"Test", "license":"Example",
+            "features":[{"type":"Feature","properties":{"link_id":1},
+                "geometry":{"type":"LineString","coordinates":[[-72.,44.],[-73.,43.]]}}]
+        }),
+    );
     let hash = tm_run::outputs::write_manifest_for(&run).unwrap();
     let mut args = json!({"dir":display_path(&run),"csv":csv,"csv_sha256":plan["csv_sha256"]});
     assert!(call(&s, "run_counts", args.clone()).is_err());
@@ -1439,8 +1447,29 @@ fn local_counts_review_roles_first_and_export_only_the_exact_report() {
     assert!(result["report"]["rows"][0]["assignable"].is_null());
     args["report_sha256"] = json!("stale report");
     assert!(call(&s, "run_export_counts", args.clone()).is_err());
+    args["map_role"] = json!("holdout");
+    assert!(
+        call(&s, "run_export_counts", args.clone())
+            .unwrap_err()
+            .contains("changed")
+    );
     assert!(!run.join("exports").exists());
     args["report_sha256"] = result["report_sha256"].clone();
+    let layer = call(&s, "run_export_counts", args.clone()).unwrap();
+    let path = layer["path"].as_str().unwrap();
+    assert!(path.ends_with(".geojson"));
+    let map: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(
+        map["features"][0]["geometry"]["coordinates"][0],
+        json!([-73., 43.])
+    );
+    args["map_role"] = json!("calibration");
+    assert!(
+        call(&s, "run_export_counts", args.clone())
+            .unwrap_err()
+            .contains("No matched")
+    );
+    args.as_object_mut().unwrap().remove("map_role");
     let saved = call(&s, "run_export_counts", args.clone()).unwrap();
     let second = call(&s, "run_export_counts", args.clone()).unwrap();
     assert_ne!(saved["path"], second["path"]);
@@ -1465,6 +1494,124 @@ fn local_counts_review_roles_first_and_export_only_the_exact_report() {
             .unwrap_err()
             .contains("trips.csv")
     );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn paired_export_checks_the_other_runs_again_even_if_the_open_run_is_unchanged() {
+    let dir = scratch("paired-export");
+    let s = app(&dir);
+    let make = |name: &str, seed: u32, adjusted: bool, trips: f64| {
+        let run = dir.join(name);
+        write_run_json(&run, &["50007".into()], seed, tm_run::BUILD_ID);
+        write_results(&run, "Example");
+        for file in [
+            "README.txt",
+            "results/trips.csv",
+            "results/link_volumes.csv",
+            "inputs/network_links.csv",
+            "inputs/zone_crosswalk.csv",
+            "inputs/households.csv",
+            "inputs/persons.csv",
+            "inputs/land_use.csv",
+            "inputs/zone_connectors.csv",
+            "inputs/skims_summary.csv",
+        ] {
+            std::fs::write(run.join(file), "example").unwrap();
+        }
+        let mut settings = read_json(&run.join("run.json")).unwrap();
+        settings["model_pack"]["sha256_of_files"] = json!("a".repeat(64));
+        settings["feedback"] = json!({});
+        settings["include_private_schools"] = json!(false);
+        let mut summary = read_json(&run.join("summary.json")).unwrap();
+        summary["seed"] = json!(seed);
+        summary["totals"]["trips_per_person"] = json!(trips);
+        if adjusted {
+            settings["constant_adjustment"] = json!({"max_updates":5});
+            summary["constant_adjustment"] = json!({"settings":settings["constant_adjustment"]});
+        }
+        write_json(&run.join("run.json"), &settings);
+        write_json(&run.join("summary.json"), &summary);
+        write_json(&run.join("reality_check.json"), &json!({"comparisons":[]}));
+        let mut sources = read_json(&run.join("provenance.json")).unwrap();
+        sources["ledger"]["records"][0]["sha256"] = json!("b".repeat(64));
+        sources["ledger"]["records"][0]["size_bytes"] = json!(3);
+        write_json(&run.join("provenance.json"), &sources);
+        tm_run::outputs::write_manifest_for(&run).unwrap()
+    };
+    let signature = make("original", 1, false, 2.);
+    make("paired", 1, true, 2.25);
+    make("control", 2, false, 2.5);
+    make("other", 2, true, 3.);
+    let open = dir.join("original");
+    let mut args = json!({
+        "dir":display_path(&open),
+        "expected_results_sha256":signature,
+        "other_dirs":[dir.join("other"),dir.join("control"),dir.join("paired")],
+    });
+    let viewed = call(&s, "run_pairs", args.clone()).unwrap();
+    let report = &viewed["report"];
+    let metric = report["metrics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["key"] == "trips_per_person")
+        .unwrap();
+    assert_eq!(metric["summary"]["mean_change"], 0.375);
+    assert_eq!(report["all_converged"], false);
+    assert!(!open.join("exports").exists());
+    args["report_sha256"] = viewed["report_sha256"].clone();
+    // A different finished run has replaced the fourth folder. Its own
+    // manifest verifies, but its contribution to the displayed result changed.
+    make("other", 2, true, 2.25);
+    assert!(
+        call(&s, "run_export_pairs", args.clone())
+            .unwrap_err()
+            .contains("comparison changed")
+    );
+    assert!(!open.join("exports").exists());
+    let updated = call(&s, "run_pairs", args.clone()).unwrap();
+    args["report_sha256"] = updated["report_sha256"].clone();
+    let saved = call(&s, "run_export_pairs", args).unwrap();
+    let bytes = std::fs::read(saved["path"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        tm_data::sha256::sha256_hex(&bytes),
+        updated["report_sha256"]
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap(),
+        updated["report"]
+    );
+    assert_eq!(
+        tm_run::outputs::verify_saved_run(&open)
+            .unwrap()
+            .results_sha256,
+        signature
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn paired_comparisons_reject_missing_folders_and_unconfirmed_exports() {
+    let dir = scratch("pair-review");
+    let s = app(&dir);
+    let run = dir.join("run");
+    write_run_json(&run, &["50007".into()], 9, tm_run::BUILD_ID);
+    write_results(&run, "Example");
+    let mut args =
+        json!({"dir":display_path(&run),"expected_results_sha256":"old","other_dirs":[]});
+    assert!(
+        call(&s, "run_pairs", args.clone())
+            .unwrap_err()
+            .contains("complete pairs")
+    );
+    args["other_dirs"] = json!(["unknown", "unknown", "unknown"]);
+    assert!(
+        call(&s, "run_export_pairs", args)
+            .unwrap_err()
+            .contains("no run folder")
+    );
+    assert!(!run.join("exports").exists());
     std::fs::remove_dir_all(dir).unwrap();
 }
 

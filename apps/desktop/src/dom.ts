@@ -105,6 +105,29 @@ export function termsSummary(t: string): string {
   return head.length > 80 ? `${head.slice(0, 77)}...` : head;
 }
 
+type SourceTerms = { title: string; license: string };
+
+/** An attribution identifies a publisher. It cannot establish reuse rights. */
+export function missingTerms(records: SourceTerms[]): string[] {
+  return records.filter(r => {
+    // Earlier releases kept blank fields with their provenance labels.
+    const terms = (r.license ?? "").split(";").map(part => part.trim().toLowerCase());
+    if (terms[0]?.startsWith("no terms stated:")) return true;
+    return terms.every(t => !t || t === "not stated" || t === "feed_license in the feed's feed_info.txt:"
+      || t === "license named in the mobility database catalog:");
+  }).map(r => r.title);
+}
+
+export function sharingNotice(records: SourceTerms[]): HTMLElement[] {
+  const missing = missingTerms(records);
+  if (!missing.length) return [];
+  return [el("aside", { class: "notice", attrs: { "aria-label": "Missing reuse terms" } },
+    el("strong", { text: `No terms recorded for ${plural(missing.length, "file", "files")}.` }),
+    " Check the publisher’s terms before sharing these files or data derived from them. A citation alone does not grant permission.",
+    el("details", {}, el("summary", { text: "Files to check" }),
+      el("ul", {}, ...missing.map(title => el("li", { text: title })))))];
+}
+
 export function plural(n: number, one: string, many: string): string {
   return `${count(n)} ${n === 1 ? one : many}`;
 }

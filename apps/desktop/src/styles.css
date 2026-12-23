@@ -1388,3 +1388,22 @@ canvas.swatch {
   .evidence-strip > div { display: grid; grid-template-columns: 1fr auto; align-items: baseline; }
   .evidence-strip small { grid-column: 1 / -1; }
 }
+
+.pair-choices { min-width: 0; max-height: 42vh; overflow: auto; border: 1px solid var(--rule); }
+.pair-choices p { margin: 0; padding: 0.5rem 0.65rem; background: var(--wash); color: var(--accent); }
+.pair-choices label {
+  display: flex;
+  gap: 0.55rem;
+  align-items: flex-start;
+  padding: 0.5rem;
+  cursor: pointer;
+  border-bottom: 1px solid var(--rule);
+}
+.pair-choices input { flex: none; margin-block-start: 0.28rem; }
+.pair-choices label:focus-within, .pair-choices label:hover { background: var(--stripe); }
+.pair-choices .hint { font-size: 0.8rem; }
+.pair-table { font-size: 0.9rem; }
+.pair-table thead th { background: var(--wash); }
+.pair-table th[scope="row"] { min-width: 12rem; }
+.pair-review details { border-top: 1px solid var(--rule); }
+.pair-review .actions { margin-top: 1rem; }

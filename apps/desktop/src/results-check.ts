@@ -6,7 +6,7 @@
 // result: there is no pass or fail mark, color, or wording, and a guideline
 // is printed as its source words it.
 
-import { boundaryExposure, fitLine, fitNotes, SOURCE_ROLE } from "./evidence";
+import { boundaryExposure, fitLine, fitNotes, NO_THROUGH_NOTE, SOURCE_ROLE } from "./evidence";
 import { convergenceMessage, verifiedConvergence } from "./diagnostics";
 import { roadSearchKey } from "./map-labels";
 import type { CheckCell, CheckTable, Comparison, Guideline, RunResults, RunSummary } from "./api";
@@ -183,7 +183,7 @@ function comparisonNode(c: Comparison, index: number, inspect: InspectRoad): HTM
   return section;
 }
 
-const SHARE_LABEL: Record<string, string> = {
+export const SHARE_LABEL: Record<string, string> = {
   "0": "Households with no vehicle",
   "1": "Households with 1 vehicle",
   "2": "Households with 2 vehicles",
@@ -275,6 +275,8 @@ function adjustmentTables(adj: NonNullable<RunSummary["constant_adjustment"]>): 
 
 function boundaryReview(s: RunSummary): HTMLElement {
   const b = boundaryExposure(s.external_and_trucks);
+  const trips = (value: number | null) => value === null ? "unavailable"
+    : value > 0 && value < 0.05 ? "under 0.1" : fixed(value, 1);
   const share = (label: string, value: typeof b.residents) => el("div", {},
     el("span", { text: label }),
     el("strong", { text: value ? `${fixed(value.fraction * 100, 1)}%` : "Unavailable" }),
@@ -287,7 +289,7 @@ function boundaryReview(s: RunSummary): HTMLElement {
   if (b.unzoned) limits.push(`${count(b.unzoned)} jobs could not be placed in a zone.`);
   if (b.unrouted) limits.push(`An estimated ${fixed(b.unrouted, 1)} daily vehicle trips could not be routed through boundary stations.`);
   return el("section", { class: "boundary-review", attrs: { "aria-labelledby": "boundary-heading" } },
-    el("h3", { text: "How much work travel crosses the boundary?", attrs: { id: "boundary-heading" } }),
+    el("h3", { text: "Travel across the study boundary", attrs: { id: "boundary-heading" } }),
     el("div", { class: "evidence-strip" },
       share("Residents’ jobs outside", b.residents),
       share("Local jobs held by nonresidents", b.jobs),
@@ -298,6 +300,16 @@ function boundaryReview(s: RunSummary): HTMLElement {
     el("p", { class: "hint", text: `The two shares use different totals from ${b.year ?? "available"} Census LODES primary jobs with modeled zones. The first counts residents’ jobs. The second counts jobs located here. Both include people who live and work here.` }),
     limits.length ? el("p", { class: "notice", text: limits.join(" ") }) : null,
     el("p", { text: "The model first assigns residents to workplaces inside the region. It replaces a share of that travel when loading the network. A countywide commute share can match even if individual routes, neighborhood destinations or boundary flows differ." }),
+    b.noThrough ? el("p", { class: "notice", text: NO_THROUGH_NOTE }) : null,
+    s.external_and_trucks ? el("details", {},
+      el("summary", { text: "Boundary trip estimates and count inputs" }),
+      el("p", { text: (b.stationVolume === null ? "The total input volume at boundary stations is unavailable." : `Counts and estimates used to size boundary demand total ${trips(b.stationVolume)} daily crossings.`) + " A through trip uses a station at each end. The totals below count each modeled trip once." }),
+      el("ul", {},
+        el("li", { text: `Trips with both ends outside, including through trucks · ${trips(b.through)}` }),
+        el("li", { text: `Nonwork car trips with one end inside · ${trips(b.nonwork)}` }),
+        el("li", { text: `Truck trips with one end inside · ${trips(b.trucks)}` })),
+      el("p", { class: "hint", text: "Selected vehicle trips per day in the last traffic iteration. Commuters are separate. Nonwork demand uses the remaining car volume after through trips and commuting. Annual average counts include weekends. Inspect station estimates before changing travel preferences." }),
+    ) : null,
   );
 }
 

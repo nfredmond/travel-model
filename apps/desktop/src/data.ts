@@ -4,7 +4,7 @@
 // and each file a download still needs one row.
 
 import { call, earlyBoundaryCheck, pausePicker, prioritizeBoundaries, sameRegion, visibleDataReport, type DataStatus, type JobView, type PlannedFile, type ReportView, type SourceRecord } from "./api";
-import { byId, bytes, day, downloadLine, downloadSize, el, modelSize, plural, termsSummary, vintage } from "./dom";
+import { byId, bytes, day, downloadLine, downloadSize, el, modelSize, plural, sharingNotice, termsSummary, vintage } from "./dom";
 import { boundaryDownload } from "./diagnostics";
 
 const STEP_STATE: Record<string, string> = {
@@ -308,6 +308,7 @@ function renderReport(s: DataStatus): void {
   }
   parts.push(summary, el("p", { class: "hint", text: `Checked ${r.created_utc.replace("T", " ").replace("Z", " UTC")}${r.offline ? ", offline" : ""}. Cached files are checked by size here and against their recorded SHA-256 when a download re-uses them.` }));
 
+  parts.push(...sharingNotice(r.records));
   if (r.offline && r.to_download.length > 0) {
     parts.push(el("p", { class: "notice", text: "You are working offline. The files below are not in the cache. Turn off offline mode and download them, or copy a cache folder from a computer that has them." }));
   }

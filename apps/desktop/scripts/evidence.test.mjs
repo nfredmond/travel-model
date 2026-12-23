@@ -1,6 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { boundaryExposure, fitNotes, fitLine } from "../src/evidence.ts";
+import { boundaryExposure, fitNotes, fitLine, pairSelection, zeroMismatch } from "../src/evidence.ts";
+import { missingTerms } from "../src/dom.ts";
+
+test("a publisher credit alone cannot resolve missing data terms", () => {
+  const files = [
+    { title: "Rail", license: "not stated", attribution: "Rail Authority" },
+    { title: "Bus", license: "  " },
+    { title: "Ferry", license: "feed_license in the feed's feed_info.txt: " },
+    { title: "Rapid", license: "license named in the Mobility Database catalog:  ; feed_license in the feed's feed_info.txt:  " },
+    { title: "HPMS", license: "No terms stated: the feature service's copyright and license fields are empty." },
+    { title: "Census", license: "Public domain. No license is required; credit requested." },
+    { title: "Roads", license: "Open Database License" },
+    { title: "Stops", license: "license named in the Mobility Database catalog: https://example.org/" },
+  ];
+  assert.deepEqual(missingTerms(files), ["Rail", "Bus", "Ferry", "Rapid", "HPMS"]);
+  assert.deepEqual(missingTerms([]), []);
+});
 
 const flows = {
   resident_jobs_inside: 60, resident_jobs_outside: 40, jobs_held_by_nonresidents: 20,
@@ -8,6 +24,23 @@ const flows = {
     earlier_states: [{ usps: "OR", year: 2021, jobs_from_region: 4 }, { usps: "KY", year: 2019, jobs_from_region: 0 }] },
   unrouted_vehicle_trips: 2.8,
 };
+
+test("a road with positive counts and no assigned vehicles stays distinct from missing or rounded values", () => {
+  assert.equal(zeroMismatch({ modeled: 0, weekday_vehicles: 112 }), "no-flow");
+  assert.equal(zeroMismatch({ modeled: 9, weekday_vehicles: 0 }), "no-counted-vehicles");
+  for (const modeled of [null, 0.001, 12]) assert.equal(zeroMismatch({ modeled, weekday_vehicles: 12 }), null);
+  for (const modeled of [null, 0]) assert.equal(zeroMismatch({ modeled, weekday_vehicles: 0 }), null);
+});
+
+test("paired review requires distinct seeds and both settings for each seed", () => {
+  const a = { seed: 0 }, b = { seed: 0, constants_adjusted: true };
+  const c = { seed: 7, constants_adjusted: false }, d = { seed: 7, constants_adjusted: true };
+  for (const invalid of [[], [a], [a, b], [a, b, c], [a, b, c, c], [d, a, b, d],
+    [a, b, c, d, {}], [a, b, c, d, { seed: 2 ** 54 }]]) assert.equal(pairSelection(invalid).ready, false);
+  assert.equal(pairSelection([b, c, a, d]).ready, true);
+  assert.match(pairSelection([a, b, c]).text, /7 \(adjusted\)/);
+  assert.match(pairSelection([b, d, c]).text, /0 \(borrowed\)/);
+});
 
 test("resident and workplace denominators differ and keep source gaps", () => {
   const result = boundaryExposure({ commuting: flows, stations: 20, stations_with_hpms_count: 7 });
@@ -17,6 +50,29 @@ test("resident and workplace denominators differ and keep source gaps", () => {
   assert.deepEqual(result.older, [flows.basis.earlier_states[0]]);
   assert.deepEqual(result.counted, { counted: 7, stations: 20 });
   assert.equal(result.unrouted, 2.8);
+});
+
+test("flag zero modeled through trips only with a positive boundary volume and explicit zero", () => {
+  const study = {
+    stations: 3, stations_with_hpms_count: 2, station_daily_volume: 1250,
+    through_vehicle_trips: 0, nonwork_crossing_vehicle_trips: 410.25, truck_trips_crossing_edge: 200,
+  };
+  const result = boundaryExposure(study);
+  assert.equal(result.noThrough, true);
+  assert.equal(result.through, 0);
+  assert.equal(result.nonwork, 410.25);
+  assert.equal(result.trucks, 200);
+  for (const value of [undefined, null, NaN, -1, Infinity]) {
+    const missing = boundaryExposure({ ...study, through_vehicle_trips: value });
+    assert.equal(missing.through, null);
+    assert.equal(missing.noThrough, false);
+  }
+  for (const change of [{ stations: 0 }, { stations: undefined }, { station_daily_volume: 0 },
+    { station_daily_volume: undefined }, { through_vehicle_trips: 0.0001 }]) {
+    assert.equal(boundaryExposure({ ...study, ...change }).noThrough, false);
+  }
+  assert.equal(boundaryExposure({}).nonwork, null);
+  assert.equal(boundaryExposure({}).stationVolume, null);
 });
 
 test("missing files and empty or invalid denominators do not imply zero exposure", () => {

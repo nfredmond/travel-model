@@ -671,6 +671,9 @@ export interface RunSummary {
     stations?: number;
     stations_with_hpms_count?: number;
     station_daily_volume?: number;
+    through_vehicle_trips?: number;
+    nonwork_crossing_vehicle_trips?: number;
+    truck_trips_crossing_edge?: number;
     commuting?: {
       basis?: {
         job_type: string;
