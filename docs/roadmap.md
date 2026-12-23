@@ -28,7 +28,18 @@ Use the [development record](milestone.md) to distinguish completed tests from p
 
 ## 0.3 proposal. Road changes and boundary tests
 
-**First correction.** Correct both errors in the station rule. A divided freeway or expressway that leaves the region and returns is not a gateway. A divided arterial or collector whose directions merge outside and continue away is one, and the model can drop it today. Follow each carriageway in its direction of travel before joining crossings. Keep true gateways where a vehicle can turn around outside and where a road weaves along the line. Test each case on every eligible road class. See the [known defect](milestone.md#known-defect).
+**First correction.** Correct the station rule so that it neither adds false gateways nor drops real ones. Follow each direction of travel before joining crossings. Test whether the outside stretch leads away before removing a station. Pass these cases on every eligible road class, with the same result under different node numbers:
+
+- A full return, within and beyond 2 kilometers.
+- Two directions that merge outside and continue.
+- A return beyond 2 kilometers that meets a main road leading away.
+- A road that leaves, returns and leaves for good, divided and undivided.
+- A road without a name or number, and one that changes its name outside.
+- Two crossings that share one point outside.
+- A turnaround beyond a true gateway, and a road that weaves along the county line.
+- Ramps that cross the boundary beside a station.
+
+See the [known defect](milestone.md#known-defect).
 
 **Decision.** Can the model identify a credible rerouting response to a closure? A closure provides an observable test. A prohibited movement must carry zero vehicles, displaced travel must be accounted for and an unaffected control should remain unchanged when its costs and demand stay fixed.
 

@@ -30,11 +30,13 @@ The resident model locates work inside the region. It later changes the trips lo
 
 ### Boundary demand
 
-**Check the gateways against a map first.** A [known defect](milestone.md#known-defect) can add a false gateway or drop a real one where a divided highway crosses the boundary more than once.
+**Check the gateways against a map first.** A [known defect](milestone.md#known-defect) can add a false gateway or drop a real one where a road crosses the boundary more than once. It can affect any road class, including an Interstate.
 
-1. Open `results/external_stations.csv`. Find each freeway and expressway station on the map. If the road returns to the region within about 2 kilometers, the station can be false.
-2. In **Notices**, look for crossings that "are not stations because their road leaves the region and comes back." Find each named road on the map. If it continues away from the region, the model dropped a real gateway and its outside traffic.
-3. Do not rely on traffic near a suspect station. Matching the adjustment targets does not rule out either error.
+1. On a map, list the main roads that cross the region's boundary. Mark each one that crosses more than once, even if the crossings are far apart.
+2. Look for each road in `results/external_stations.csv`. Use its road name and coordinates. Do not filter by `class`, which can come from the traffic count.
+3. If a road leads away from the region and has no station where it finally leaves, the model dropped a real gateway. Also read the notes in **Notices** for roads that "are not stations because their road leaves the region and comes back." A road can come back briefly and still lead away. Check whether the outside stretch meets a main road or serves a community.
+4. If a road only leaves and returns, with nothing outside that adds traffic, its station is false. Check unnamed roads too.
+5. Do not rely on traffic near a wrong or missing station. Matching the adjustment targets does not rule out either error.
 
 In **Reality check**, expand **Boundary trip estimates and count inputs**. A through trip starts and ends outside the region and crosses the modeled boundary twice. A commuter, nonwork driver or truck with one end inside contributes one crossing. The station inputs mix counts and estimates. The trip figures describe selected components of demand in the last iteration. They are neither observed weekday movements nor a breakdown of miles on a particular road.
 

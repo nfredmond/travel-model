@@ -46,22 +46,34 @@ The engine, desktop and website have separate checks. Development studies used i
 
 ### Distribution and website
 
-- The [package checks](distribution.md#candidate-verification) matched 273 files in each local Windows x64 payload. The portable ZIP contained 12,267,538 bytes, setup EXE 10,313,988 and MSI 14,069,094. The app self-test verified the version, identifier, ledger and engine identity. The checks found license text for 287 Rust crates and 25 JavaScript packages. The controls rejected all 36 deliberate defects. The packages are unsigned. Sizes and checksums can change on rebuild.
+- The [package checks](distribution.md#candidate-verification) matched 273 files in each local Windows x64 payload. The portable ZIP contained 12,267,615 bytes, setup EXE 10,309,001 and MSI 14,069,094. The app self-test verified the version, identifier, ledger and engine identity. The checks found license text for 287 Rust crates and 25 JavaScript packages. The controls rejected all 36 deliberate defects. The packages are unsigned. Sizes and checksums can change on rebuild.
 - Local verification extracted the installers without installing them. The separate disposable Windows job is designed to test installation, same-family upgrade and removal. It has not yet run on this revision. Its profile markers test retention. The saved-study check above verifies actual study compatibility.
 - The website tests exercise download links, claims, map controls and failure recovery. A protected preview on the existing Vercel project was checked at 1,440, 390 and 320 CSS pixels. The preview used the tracked release images and screenshot. The existing release page, assets and checksum list were checked. Production, the public release and access controls remain unchanged.
 
 ## Known defect
 
-**The model can add a false gateway or drop a real one where a divided highway crosses the region's boundary more than once.** It joins crossings of the same road within 2 kilometers into one station. It then checks whether the road leaves the region and comes back. That check has two errors.
+**The model can add a false gateway or drop a real one where a road crosses the region's boundary more than once.** Either error can occur on any road class the model uses for gateways. The road does not have to be divided.
 
-- **False gateways.** It skips freeways and expressways. A divided one that leaves the region and soon returns stays a station. The station receives outside trips that do not exist, and through trips cannot pass it. A completed regional study found one.
-- **Missing gateways.** On an arterial or collector, it treats two directions that meet outside the region as a road coming back, even if the road continues away. The model can then drop a real station with its commuters, trucks, nonwork and through trips. The run says that the road "leaves the region and comes back," which is an inference. Independent review reproduced this on a small test network. How often it affects a real region has not been measured.
+The model joins crossings of the same road within 2 kilometers into one station. It then follows the road outside by name or number. If it reaches another crossing, it usually decides that the road only leaves and comes back, and removes the stations. It does not test whether the road, or a main road it meets, leads away.
 
-Version 0.1.0 has the same rule. The fitted targets can all pass with either error present. Until it is fixed, compare every freeway and expressway station with the map. Also check every road named in the run notice. Treat any suspect station and the traffic near it as unreliable. The [local evaluation guide](local-evaluation.md#boundary-demand) gives the steps.
+| Error | Known cases |
+| --- | --- |
+| Real gateway dropped | Any class, when the road returns more than 2 kilometers from where it left and also leads away. An arterial or collector whose two directions merge outside and continue. An undivided arterial or collector that leaves, returns and leaves for good. That last result depends on how the map data number the road's points. |
+| False gateway kept | A divided freeway or expressway that returns within 2 kilometers. Any road without a name or number, or with a different one outside. A short loop whose crossings share one point outside. |
+
+A dropped gateway removes its commuters, trucks, nonwork and through trips. A false gateway adds outside trips that do not exist. Trips that start or end at another gateway cannot pass it, including commuters and trucks. Some use nearby ramps instead, and the model does not count ramps that cross the boundary. The run notice says that a removed road "leaves the region and comes back." Treat that as an inference.
+
+**The published Washington County, Vermont example is affected.** On December 23, a rerun of that county with the current engine removed both southern gateways on Interstate 89, although the road continues south. Version 0.1.0 has the same rule. The original run was not available to confirm its stations. Treat the published traffic map and the -6.6% comparison as affected. The other two published studies have not been checked for this defect. A completed regional study elsewhere found a false freeway gateway.
+
+Small test networks reproduced the cases in the table, except a road that changes its name. That case follows from the code. The fitted targets can all pass with either error present. Until it is fixed, follow the [gateway check](local-evaluation.md#boundary-demand) for every study.
+
+## Independent review
+
+Three review rounds ended without approval. In the last round, one reviewer approved and two requested changes. Both requests concerned the description of this defect and the instructions for planners. The text above and the gateway check were corrected afterward. The reviewers have not seen the corrections. One of the four planned reviewers was unavailable for the last two rounds.
 
 ## Next decisions
 
-1. Fix the station rule in both directions first. For arterials, expressways and freeways, test a full reentry, two directions that merge beyond a true gateway, a turnaround and a road that weaves along the county line. Rerun one regional pair with only that change.
+1. Fix the station rule first. Use the [acceptance cases](roadmap.md#03-proposal-road-changes-and-boundary-tests) on every eligible road class. Rerun one regional pair and the Washington County example with only that change. Decide whether to add a warning to the public website and the 0.1.0 release page now.
 2. Before publishing, verify the exact revision, both Windows installer paths, accessibility and the download experience. Confirm the [distribution checklist](distribution.md) and any outstanding independent review objections. Keep the earlier download available.
 3. For a local application, decide whether the observation set is suitable. Exclude direct and indirect calibration inputs before claiming any independent test. Resolve unrealistic route access, missing markets and large directional errors before fitting more terms.
 4. The proposed experiment after that is a reversible one-direction road closure with fixed coefficients, an unmodified control, a disconnected case and a measured detour. Follow the [acceptance tests](roadmap.md). No project impact, induced demand, safety or policy forecast has been demonstrated.

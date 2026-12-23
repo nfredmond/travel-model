@@ -76,6 +76,8 @@ The comparison groups adjacent sections with the same count and road characteris
 | Washington County, VT | 2025 | 124 | 253 | 1,271,837 | 1,188,302 | -6.6% |
 | Sullivan County, NH and Windsor County, VT | 2025 | 145 | 372 | 2,511,730 | 3,002,487 | +19.5% |
 
+The Washington County result is affected by a [known defect](milestone.md#known-defect). A later rerun removed both southern Interstate 89 gateways. The figures above are kept as published.
+
 Convergence describes the stability of the calculation. It does not measure agreement with local counts. Check the modeled boundary, road matches, truck estimates, through traffic and service dates before interpreting a difference.
 
 ### Repeatability

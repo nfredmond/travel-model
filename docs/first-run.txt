@@ -61,11 +61,13 @@ using any estimate in a transportation decision.
 
 6. Check local evidence
 
-   Compare the boundary stations with a map. Where a divided highway
-   crosses the boundary more than once, this preview can add a false
-   gateway or drop a real one. Read any notice that a road leaves the
-   region and comes back. Confirm that it does. The stations are in
-   results\external_stations.csv.
+   Compare the boundary stations with a map. Where a road crosses the
+   boundary more than once, this preview can add a false gateway or
+   drop a real one, even on an Interstate. The stations are listed in
+   results\external_stations.csv. Every main road that leads away from
+   the region should have one. Read any notice that a road leaves the
+   region and comes back. The road, or a main road it meets outside,
+   may still lead away. If so, traffic is missing there.
 
    Check the job flows across the boundary in Reality check. If you
    adjusted constants, read the final fit after traffic feedback.
