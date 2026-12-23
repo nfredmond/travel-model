@@ -314,13 +314,15 @@ fn read_links(dir: &Path) -> (Vec<ModelLink>, usize) {
     let mut r = csv::Reader::from_path(&path).unwrap();
     let h = r.headers().unwrap().clone();
     let at = |c: &str| h.iter().position(|x| x == c).unwrap();
-    let (iid, itw, icl, ihw, iab, iba) = (
+    let (iid, itw, icl, ihw, iab, iba, iname, iref) = (
         at("link_id"),
         at("two_way"),
         at("class"),
         at("highway"),
         at("daily_ab"),
         at("daily_ba"),
+        at("name"),
+        at("ref"),
     );
     let mut out = Vec::new();
     let mut no_flag = 0usize;
@@ -354,6 +356,7 @@ fn read_links(dir: &Path) -> (Vec<ModelLink>, usize) {
             },
             link_road: rec[ihw].ends_with("_link"),
             assignable: core.get(&id).copied().unwrap_or(true),
+            road_ids: tm_roadnet::road_ids(Some(&rec[iref]), Some(&rec[iname])),
         });
     }
     (out, no_flag)

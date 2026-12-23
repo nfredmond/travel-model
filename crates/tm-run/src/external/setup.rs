@@ -590,6 +590,27 @@ pub fn notices(say: &mut dyn FnMut(bool, &str, String), s: &ExternalSetup) {
             ),
         );
     }
+    let disagree: Vec<String> = s
+        .stations
+        .iter()
+        .filter_map(|st| {
+            let c = st.count.as_ref()?;
+            let (lo, hi) = c.route_range?;
+            Some(format!("{} ({}, from {lo} to {hi})", st.label(), c.aadt))
+        })
+        .collect();
+    if !disagree.is_empty() {
+        say(
+            true,
+            "external-stations",
+            format!(
+                "At {} station(s) the traffic counts on the route within {:.0} m differ by half or more. Each station uses the nearest count, listed first with the range: {}. Confirm the right count with the agency that publishes it.",
+                disagree.len(),
+                factors::COUNT_SEARCH_M,
+                disagree.join("; ")
+            ),
+        );
+    }
     if !s.stations_dropped.is_empty() {
         say(
             true,

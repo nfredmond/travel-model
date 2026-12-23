@@ -16,8 +16,11 @@
 //! 2. For a two-way HPMS section (facility type 2): a two-way link gives
 //!    both directions' volume. A one-way link must be paired with a one-way
 //!    link running the other way within [`MatchOptions::pair_radius_m`] (the
-//!    other carriageway); the point's volume is the sum. With no partner the
-//!    point is unmatched.
+//!    other carriageway); the point's volume is the sum. Separate bridges and
+//!    wide medians put the two sides farther apart, so with no partner there
+//!    the search goes on to [`MatchOptions::wide_pair_radius_m`], among
+//!    links that share the road's number or name. With no partner the point
+//!    is unmatched.
 //! 3. For a one-way HPMS section or a ramp (facility types 1 and 4): the
 //!    link must be one-way, and its volume is used. A two-way link leaves the
 //!    point unmatched, because the HPMS count is for one direction only.
@@ -48,7 +51,7 @@
 //! published values. Unmatched sections are reported with their reason and
 //! never counted as agreement.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use tm_data::hpms::{HpmsRegion, HpmsSection};
@@ -107,6 +110,9 @@ pub struct ModelLink {
     /// the last interchange and the region boundary. A count on such a link
     /// is left out and listed, not compared with a volume of zero.
     pub assignable: bool,
+    /// The road's route numbers and name ([`tm_roadnet::road_ids`]); empty
+    /// for a road with neither.
+    pub road_ids: BTreeSet<String>,
 }
 
 /// Turns `tm-roadnet`'s car links and period assignments into model links
@@ -145,6 +151,7 @@ pub fn links_from_roadnet(
                 daily_ba: ba,
                 link_road: l.highway.ends_with("_link"),
                 assignable: l.core,
+                road_ids: tm_roadnet::road_ids(l.route_ref.as_deref(), l.name.as_deref()),
             }
         })
         .collect()
@@ -162,6 +169,10 @@ pub struct MatchOptions {
     pub radius_m: f64,
     /// Search radius for the other carriageway of a divided road, meters.
     pub pair_radius_m: f64,
+    /// Search radius for the other carriageway where none is within
+    /// [`MatchOptions::pair_radius_m`], among links with the same route
+    /// number or name, meters.
+    pub wide_pair_radius_m: f64,
     /// Largest angle between the HPMS line and a link, degrees.
     pub max_angle_deg: f64,
     /// Added to the distance of a link whose class does not fit, meters.
@@ -182,6 +193,7 @@ impl Default for MatchOptions {
             end_margin_m: 10.0,
             radius_m: 25.0,
             pair_radius_m: 60.0,
+            wide_pair_radius_m: 300.0,
             max_angle_deg: 30.0,
             class_penalty_m: 15.0,
             min_point_share: 0.6,
@@ -604,16 +616,18 @@ fn match_one(
     // Link ID to (points matched, index of the link).
     let mut link_hits: BTreeMap<i64, (usize, usize)> = BTreeMap::new();
     for (p, dir) in pts {
-        // Candidates within the pair radius, with their alignment.
-        let cands: Vec<(usize, f64, f64)> = prep
-            .grid
-            .near(p, o.pair_radius_m.max(o.radius_m))
-            .into_iter()
-            .filter_map(|(li, d, ldir)| {
-                let dot = dir.0 * ldir.0 + dir.1 * ldir.1;
-                (dot.abs() >= cos_max).then_some((li, d, dot))
-            })
-            .collect();
+        // Candidates within a radius, with their alignment.
+        let near = |r: f64| -> Vec<(usize, f64, f64)> {
+            prep.grid
+                .near(p, r)
+                .into_iter()
+                .filter_map(|(li, d, ldir)| {
+                    let dot = dir.0 * ldir.0 + dir.1 * ldir.1;
+                    (dot.abs() >= cos_max).then_some((li, d, dot))
+                })
+                .collect()
+        };
+        let cands = near(o.pair_radius_m.max(o.radius_m));
         let score = |li: usize, d: f64| {
             d + if link_fits(f_system, ft, &prep.links[li]) {
                 0.0
@@ -663,18 +677,32 @@ fn match_one(
                 Some((l.daily_ab + l.daily_ba, l.assignable))
             } else {
                 // The other carriageway: one-way, running the other way.
+                let opposite = |c: &&(usize, f64, f64)| {
+                    c.0 != li && prep.links[c.0].one_way && c.2.signum() != dot.signum()
+                };
+                let nearest = |a: &&(usize, f64, f64), b: &&(usize, f64, f64)| {
+                    score(a.0, a.1)
+                        .total_cmp(&score(b.0, b.1))
+                        .then(a.0.cmp(&b.0))
+                };
                 let partner = cands
                     .iter()
-                    .filter(|c| {
-                        c.0 != li && prep.links[c.0].one_way && c.2.signum() != dot.signum()
-                    })
-                    .min_by(|a, b| {
-                        score(a.0, a.1)
-                            .total_cmp(&score(b.0, b.1))
-                            .then(a.0.cmp(&b.0))
+                    .filter(opposite)
+                    .min_by(nearest)
+                    .copied()
+                    .or_else(|| {
+                        near(o.wide_pair_radius_m)
+                            .iter()
+                            .filter(opposite)
+                            .filter(|c| {
+                                let r = &prep.links[c.0];
+                                !r.link_road && !r.road_ids.is_disjoint(&l.road_ids)
+                            })
+                            .min_by(nearest)
+                            .copied()
                     });
                 match partner {
-                    Some(&(pi, _, _)) => {
+                    Some((pi, _, _)) => {
                         let p = &prep.links[pi];
                         Some((
                             one_way_volume(l) + one_way_volume(p),
@@ -1649,6 +1677,7 @@ pub(crate) mod tests {
             daily_ba: ba,
             link_road: false,
             assignable: true,
+            road_ids: BTreeSet::new(),
         }
     }
 
@@ -1777,6 +1806,70 @@ pub(crate) mod tests {
         let m2 = match_sections(&links[..1], &h, &MatchOptions::default());
         assert_eq!(m2[0].model_volume, None);
         assert_eq!(m2[0].unmatched, Some(Unmatched::OneCarriageway));
+    }
+
+    #[test]
+    fn separate_bridges_pair_only_with_the_same_road() {
+        let road = |id, class, x: f64, up: bool, ids: &[&str], v| {
+            let mut pts = [(x, 0.0), (x, 1000.0)];
+            if !up {
+                pts.reverse();
+            }
+            let mut l = link(id, class, true, &pts, v, 0.0);
+            l.road_ids = ids.iter().map(|s| s.to_string()).collect();
+            l
+        };
+        let h = region(vec![sec(
+            1,
+            "I680",
+            1,
+            2,
+            100_000,
+            0.0,
+            0.62,
+            &[(2.0, 0.0), (2.0, 1000.0)],
+        )]);
+        let volume = |links: &[ModelLink]| {
+            let m = match_sections(links, &h, &MatchOptions::default());
+            (m[0].model_volume, m[0].unmatched)
+        };
+        let north = road(1, LinkClass::Freeway, 0.0, true, &["ref i 680"], 50_000.0);
+        let none = (None, Some(Unmatched::OneCarriageway));
+        // The other span is 200 m away. It shares one of its two numbers.
+        let south = road(
+            2,
+            LinkClass::Freeway,
+            200.0,
+            false,
+            &["ref i 680", "ref ca 21"],
+            40_000.0,
+        );
+        assert_eq!(
+            volume(&[north.clone(), south.clone()]),
+            (Some(90_000.0), None)
+        );
+        // Another road nearer than the span is not the other side, whatever
+        // its class, and neither is a road without a number or name.
+        let other = road(3, LinkClass::Freeway, 100.0, false, &["ref i 780"], 9.0);
+        let bare = road(4, LinkClass::Freeway, 90.0, false, &[], 9.0);
+        assert_eq!(
+            volume(&[north.clone(), south.clone(), other.clone(), bare.clone()]),
+            (Some(90_000.0), None)
+        );
+        assert_eq!(volume(&[north.clone(), other, bare]), none);
+        // Nor are a road running the same way, a ramp of the same road, or a
+        // span past the limit.
+        let same_way = road(5, LinkClass::Freeway, 200.0, true, &["ref i 680"], 9.0);
+        let mut slip = road(6, LinkClass::Ramp, 200.0, false, &["ref i 680"], 9.0);
+        slip.link_road = true;
+        let far = road(7, LinkClass::Freeway, 310.0, false, &["ref i 680"], 9.0);
+        assert_eq!(volume(&[north.clone(), same_way, slip, far]), none);
+        // Two roads without a number or name are not known to be one road.
+        let mut a = north;
+        let mut b = south;
+        a.road_ids.clear();
+        b.road_ids.clear();
+        assert_eq!(volume(&[a, b]), none);
     }
 
     #[test]

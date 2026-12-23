@@ -47,7 +47,8 @@ use tm_roadnet::geom::haversine_m;
 use tm_roadnet::{FacilityClass, LonLat, RoadNetwork};
 
 use super::factors::{
-    CARRIAGEWAY_JOIN_M, COUNT_SEARCH_M, OPPOSITE_JOIN_M, SAME_ROAD_JOIN_M, StationClass,
+    CARRIAGEWAY_JOIN_M, COUNT_SEARCH_M, COUNT_SPREAD, OPPOSITE_JOIN_M, SAME_ROAD_JOIN_M,
+    StationClass,
 };
 
 /// The HPMS count a station's volume comes from.
@@ -64,6 +65,11 @@ pub struct StationCount {
     pub combination: Option<i64>,
     /// From the station to the section's line, meters.
     pub distance_m: f64,
+    /// The lowest and highest AADT on the same route within
+    /// [`COUNT_SEARCH_M`], when they differ by [`COUNT_SPREAD`] or more. The
+    /// station still takes the nearest count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_range: Option<(i64, i64)>,
 }
 
 /// One external station.
@@ -619,6 +625,19 @@ pub fn size_stations(
         if let Some((d, m)) = best {
             let sec = sections[&(m.layer.clone(), m.objectid)];
             let factor = if m.facility_type == 1 { 2.0 } else { 1.0 };
+            let (lo, hi) = sections
+                .iter()
+                .filter(|((layer, _), s)| {
+                    *layer == m.layer
+                        && s.route_id == m.route_id
+                        && s.facility_type == Some(m.facility_type)
+                        && s.paths
+                            .iter()
+                            .any(|p| distance_to_path(st.location, p) <= COUNT_SEARCH_M)
+                })
+                .filter_map(|(_, s)| s.aadt.filter(|&a| a > 0))
+                .fold((m.aadt, m.aadt), |(lo, hi), a| (lo.min(a), hi.max(a)));
+            let route_range = (hi as f64 >= COUNT_SPREAD * lo as f64).then_some((lo, hi));
             st.count = Some(StationCount {
                 layer: m.layer.clone(),
                 objectid: m.objectid,
@@ -629,6 +648,7 @@ pub fn size_stations(
                 single_unit: sec.aadt_single_unit,
                 combination: sec.aadt_combination,
                 distance_m: d,
+                route_range,
             });
             if let Some(c) = StationClass::from_f_system(m.f_system) {
                 st.class = c;
@@ -647,7 +667,7 @@ pub fn size_stations(
                 }
             }
             st.volume_source = format!(
-                "HPMS count section {} (route {}, AADT {}{}), {:.0} m from the crossing{}",
+                "HPMS count section {} (route {}, AADT {}{}), {:.0} m from the crossing{}{}",
                 m.objectid,
                 m.route_id,
                 m.aadt,
@@ -661,21 +681,25 @@ pub fn size_stations(
                     "; trucks as HPMS reports them"
                 } else {
                     "; no truck count there, so the class's median truck shares"
-                }
+                },
+                route_range.map_or(String::new(), |(lo, hi)| format!(
+                    "; counts on this route within {COUNT_SEARCH_M:.0} m run from {lo} to {hi}, so check which applies"
+                ))
             );
         } else if let Some(x) = defaults.iter().find(|x| x.class == st.class) {
             st.aadt = x.aadt;
             st.single_unit = x.aadt * x.single_unit_share;
             st.combination = x.aadt * x.combination_share;
             st.volume_source = format!(
-                "no HPMS count within {COUNT_SEARCH_M:.0} m on this road: the median of {} {}HPMS count sections of the class in the region",
+                "no HPMS count matched to this road within {COUNT_SEARCH_M:.0} m: the median of {} {}HPMS count sections of the class in the region",
                 x.sections,
                 if x.rural_only { "rural " } else { "" }
             );
         } else {
             st.aadt = 0.0;
             st.volume_source =
-                "no HPMS count on this road and none of its class in the region: no volume".into();
+                "no HPMS count matched to this road and none of its class in the region: no volume"
+                    .into();
         }
     }
     defaults

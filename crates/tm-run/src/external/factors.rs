@@ -272,6 +272,10 @@ pub const THROUGH_MIN_ANGLE_DEG: f64 = 60.0;
 /// for joining crossings of one road into one station, meters. This
 /// program's judgment.
 pub const COUNT_SEARCH_M: f64 = 1_000.0;
+/// Counts on one route within [`COUNT_SEARCH_M`] of a station that differ by
+/// this factor or more are reported for a planner to check. This program's
+/// judgment.
+pub const COUNT_SPREAD: f64 = 1.5;
 pub const SAME_ROAD_JOIN_M: f64 = 2_000.0;
 /// Carriageways of a divided road, or unnamed crossings of one class,
 /// closer than this are one station, meters. This program's judgment.

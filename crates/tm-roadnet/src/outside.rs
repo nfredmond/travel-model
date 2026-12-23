@@ -129,6 +129,19 @@ pub(crate) struct Road<'a> {
     pub pts: &'a [LonLat],
 }
 
+/// Every route number and the name of a road, to tell whether two links are
+/// the same road. Empty for a road with neither.
+pub fn road_ids(route_ref: Option<&str>, name: Option<&str>) -> BTreeSet<String> {
+    let clean = |s: &str| s.trim().to_ascii_lowercase();
+    route_ref
+        .into_iter()
+        .flat_map(|r| r.split(';'))
+        .map(|r| format!("ref {}", clean(r)))
+        .chain(name.map(|n| format!("name {}", clean(n))))
+        .filter(|s| s != "ref " && s != "name ")
+        .collect()
+}
+
 impl Road<'_> {
     fn other(&self, n: NodeKey) -> NodeKey {
         if self.a == n { self.b } else { self.a }
@@ -160,15 +173,7 @@ impl Road<'_> {
     }
     /// Every route number and the name, or the class of an unnamed road.
     fn ids(&self) -> BTreeSet<String> {
-        let clean = |s: &str| s.trim().to_ascii_lowercase();
-        let mut out: BTreeSet<String> = self
-            .route_ref
-            .into_iter()
-            .flat_map(|r| r.split(';'))
-            .map(|r| format!("ref {}", clean(r)))
-            .chain(self.name.map(|n| format!("name {}", clean(n))))
-            .filter(|s| s != "ref " && s != "name ")
-            .collect();
+        let mut out = road_ids(self.route_ref, self.name);
         if out.is_empty() {
             out.insert(format!("unnamed {}", self.class.label()));
         }

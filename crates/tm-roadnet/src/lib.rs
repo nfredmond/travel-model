@@ -46,7 +46,7 @@ pub use build::{
 };
 pub use defaults::{AreaType, FacilityClass, Terrain};
 pub use geom::{LonLat, Polygon};
-pub use outside::{OutsideRoads, OutsideStretch};
+pub use outside::{OutsideRoads, OutsideStretch, road_ids};
 pub use skims::{
     CarSkims, DistanceSkim, LinkTimes, LinkVolume, PeriodAssignment, PeriodAssignmentInput,
     SkimError, VehicleClass, congested_link_times,

@@ -663,6 +663,82 @@ pub(super) fn hpms_section(
     }
 }
 
+/// Two counts on one route near a station can disagree: one record at a
+/// bridge gave 119,000 at the county line and 54,000 a hundred meters on.
+/// The station takes the nearest count and reports the range.
+#[test]
+fn a_station_reports_counts_that_disagree_on_its_route() {
+    use tm_check::traffic::{HpmsLayer, SectionMatch};
+    let pos = |r: f64, c: f64| LonLat {
+        lon: -73.2 + c * 0.01,
+        lat: 44.5 + r * 0.01,
+    };
+    let net = renamed_network(false);
+    let (base, _) = stations::group_crossings(&net, 10, pos(5.0, 5.0));
+    let main = base[0].links[0];
+    let here = base[0].location;
+    // A count at the station, and another `north` meters away.
+    let range = |other: i64, route: &str, facility_type: u8, north: f64| {
+        let along = |m: f64| {
+            let y = here.lat + m / 111_000.0;
+            vec![
+                LonLat { lat: y, ..here },
+                LonLat {
+                    lon: here.lon + 0.001,
+                    lat: y,
+                },
+            ]
+        };
+        let mut far = hpms_section(2, route, other, along(north));
+        far.facility_type = Some(facility_type);
+        let hpms = tm_data::hpms::HpmsRegion {
+            states: vec![tm_data::hpms::HpmsState {
+                state: tm_data::region::StateFips::new("09").unwrap(),
+                data_year: 2025,
+                service_url: String::new(),
+                sections: vec![hpms_section(1, "A101", 10_000, along(0.0)), far],
+            }],
+        };
+        let matches = [SectionMatch {
+            layer: HpmsLayer {
+                state_fips: "09".into(),
+                year: 2025,
+            },
+            objectid: 1,
+            route_id: "A101".into(),
+            f_system: 4,
+            facility_type: 2,
+            aadt: 10_000,
+            trucks: None,
+            length_mi: 0.1,
+            points: 10,
+            matched_points: 10,
+            model_volume: None,
+            unmatched: None,
+            main_link: Some(main),
+            main_link_class: None,
+            class_fits: Some(true),
+        }];
+        let mut st = base.clone();
+        stations::size_stations(&mut st, &net, &matches, &hpms);
+        assert_eq!(st[0].aadt, 10_000.0);
+        let r = st[0].count.as_ref().unwrap().route_range;
+        assert_eq!(
+            st[0].volume_source.contains("check which applies"),
+            r.is_some()
+        );
+        r
+    };
+    assert_eq!(range(15_000, "A101", 2, 200.0), Some((10_000, 15_000)));
+    assert_eq!(range(6_000, "A101", 2, 200.0), Some((6_000, 10_000)));
+    assert_eq!(range(14_900, "A101", 2, 200.0), None);
+    // Another route, a one-direction count and a distant count do not bear
+    // on it.
+    assert_eq!(range(15_000, "A102", 2, 200.0), None);
+    assert_eq!(range(4_000, "A101", 1, 200.0), None);
+    assert_eq!(range(15_000, "A101", 2, 1_100.0), None);
+}
+
 /// A road that changes its number or name at the line takes the count on
 /// its inside stretch, not the class median. In Northeastern Connecticut
 /// (round 8) RI 101, RI 138, MA 193, and nine more crossings lay 6 to 425 m

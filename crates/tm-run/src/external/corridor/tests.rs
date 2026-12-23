@@ -166,6 +166,7 @@ fn inventory_groups_contiguous_hpms_sections_and_rejects_partial_matches() {
             single_unit: Some(0),
             combination: Some(0),
             distance_m: 0.,
+            route_range: None,
         });
     }
     let mut sections = Vec::new();
