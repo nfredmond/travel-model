@@ -64,7 +64,7 @@ using any estimate in a transportation decision.
    Compare the boundary stations with a map. They are listed in
    results\external_stations.csv. Every main road that leads away from
    the region should have one. Notices names each road that leaves the
-   region and comes back. A smaller road that leads away from that
+   region and comes back. A smaller road of another name that leaves that
    outside stretch has no station, so its traffic is missing.
    Read any notice that the counts at a station disagree.
 

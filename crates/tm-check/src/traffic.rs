@@ -685,7 +685,22 @@ fn match_one(
                         .total_cmp(&score(b.0, b.1))
                         .then(a.0.cmp(&b.0))
                 };
-                let shared = |k: usize| prep.links[k].road_ids.intersection(&l.road_ids).count();
+                // Route numbers, then names, in common. Two numbered roads
+                // without a common number are not one road.
+                let shared = |k: usize| {
+                    let r = &prep.links[k];
+                    let numbered = |s: &&String| s.starts_with("ref ");
+                    let all = r.road_ids.intersection(&l.road_ids).count();
+                    let numbers = r
+                        .road_ids
+                        .intersection(&l.road_ids)
+                        .filter(numbered)
+                        .count();
+                    let differ = numbers == 0
+                        && r.road_ids.iter().any(|s| numbered(&s))
+                        && l.road_ids.iter().any(|s| numbered(&s));
+                    if differ { (0, 0) } else { (numbers, all) }
+                };
                 let partner = cands
                     .iter()
                     .filter(opposite)
@@ -697,7 +712,10 @@ fn match_one(
                             .filter(opposite)
                             .filter(|c| {
                                 let r = &prep.links[c.0];
-                                r.class == l.class && !r.link_road && shared(c.0) > 0
+                                r.class == l.class
+                                    && !l.link_road
+                                    && !r.link_road
+                                    && shared(c.0) > (0, 0)
                             })
                             // The road with the most numbers in common.
                             .min_by(|a, b| shared(b.0).cmp(&shared(a.0)).then(nearest(a, b)))
@@ -1870,6 +1888,33 @@ pub(crate) mod tests {
             (Some(90_000.0), None)
         );
         assert_eq!(volume(&[both, street]), none);
+        // A shared number outranks a shared name. A road with a number of its
+        // own is another road, whatever its name, and a ramp has no other
+        // side.
+        let mut named = north.clone();
+        named.road_ids.insert("name river road".into());
+        let alley = road(
+            10,
+            LinkClass::Freeway,
+            100.0,
+            false,
+            &["ref ca 14", "name river road"],
+            9.0,
+        );
+        assert_eq!(
+            volume(&[named.clone(), south.clone(), alley.clone()]),
+            (Some(90_000.0), None)
+        );
+        let mut unnumbered = alley.clone();
+        unnumbered.road_ids.remove("ref ca 14");
+        assert_eq!(
+            volume(&[named.clone(), south.clone(), unnumbered]),
+            (Some(90_000.0), None)
+        );
+        assert_eq!(volume(&[named, alley]), none);
+        let mut ramp = north.clone();
+        ramp.link_road = true;
+        assert_eq!(volume(&[ramp, south.clone()]), none);
         // Nor are a road running the same way, a ramp of the same road, or a
         // span past the limit.
         let same_way = road(5, LinkClass::Freeway, 200.0, true, &["ref i 680"], 9.0);

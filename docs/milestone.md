@@ -54,9 +54,9 @@ The engine, desktop and website have separate checks. Development studies used i
 
 **This version corrects the gateway rule. The 0.1.0 download still has the error.** In 0.1.0, the model could add a false gateway or drop a real one where a road crossed the region's boundary more than once. Every road class that can have a gateway was affected.
 
-The model now follows each road outside the region from the place where it crosses. If the road leads away, the crossing stays a gateway. If the road comes back, it does not. A freeway, expressway or principal arterial that leaves from a stretch outside gets its own gateway there, unless it already has one at the county line. Tests on fictional networks cover 21 groups of cases, each with several numberings of the map data. Most run on all five road classes that can have a gateway. The rest cover layouts that apply to some classes only.
+The model now follows each road outside the region from the place where it crosses. If the road leads away, the crossing stays a gateway. If the road comes back, it does not. A freeway, expressway or principal arterial that leaves from a stretch outside gets its own gateway there, unless it already has one at the county line. Tests on fictional networks cover 25 groups of cases, each with several numberings of the map data. Most run on all five road classes that can have a gateway. The rest cover layouts that apply to some classes only.
 
-Three reviewers tested the first version of this rule and found faults that the tests had missed. A bridge inside an outside interchange could become a gateway. A road could keep a gateway because another road straight ahead only looped back. The numbering of the map data could split one freeway into two gateways. Each reported layout is now a test, and the rule passes them all.
+Three reviewers tested this rule twice and found faults that the tests had missed. In the first round, a bridge inside an outside interchange could become a gateway, and the numbering of the map data could split one freeway into two gateways. In the second, a road that changed its name outside could get two gateways. An interchange with a roundabout at each ramp end could lose its gateway. Each layout is now a test or a limit listed below. The rule passes every test.
 
 **Washington County, Vermont.** Two complete runs used the same files, seed and settings. Only the engine changed. Both converged.
 
@@ -73,7 +73,7 @@ The old rule reproduces the published -6.6%. That result therefore included the 
 
 **Road counts on separate bridges.** The model looked only 60 meters away for the other side of a divided road. Freeways on separate bridges or with wide medians lost their counts, and their gateways used a typical value instead. The search now extends to 300 meters for a road of the same class with the same number or name. In Washington County, matched freeway sections rose from 314 to all 331. Assigned volumes did not change, but the comparison now covers more freeway. With both corrections, the difference on counted roads is +3.2% and on Interstate 89 +37.2%. The table above keeps the same sections before and after. The run warns when the highest count on a gateway's route within 1,000 meters is at least 1.5 times the lowest.
 
-**Sullivan County, NH and Windsor County, VT.** Two complete runs compared the earlier engine with both corrections together. Both converged. The corrected rule restored the northern gateway on New Hampshire Route 10A, with a count of 12,491 vehicles a day. The northern Interstate 89 gateway now uses its own count of 14,272 instead of a typical 17,033. Matched freeway sections rose from 783 to all 942, so the later comparison covers more road.
+**Sullivan County, NH and Windsor County, VT.** Two complete runs compared the earlier engine with both corrections together. Both converged. The corrected rule restored the northern gateway on New Hampshire Route 10A, with a count of 12,491 vehicles a day. The northern Interstate 89 gateway now uses its own count of 14,272 instead of a typical 17,033. Matched freeway sections rose from 783 to all 942, so the later comparison covers more road. The run also warns that Vermont Route 132 runs 9.8 miles outside before it returns. The model leaves out traffic to the places along that stretch.
 
 | Measure | Earlier engine | Both corrections |
 | --- | ---: | ---: |
@@ -87,11 +87,15 @@ Both study areas were run again after the corrections that followed the review. 
 **Remaining limits**
 
 - The map data ends about 5 kilometers past the county line. A road that returns farther out counts as leading away.
-- A road that changes its name counts as returning only within 2 kilometers. If it changes at an outside junction, both crossings stay gateways even over a shorter distance. So do crossings of a road that takes another number through an outside junction and then returns under its own.
+- A road that changes its name counts as returning only within 2 kilometers. If it changes at an outside junction, both crossings stay gateways even over a shorter distance. A road that carries two numbers counts as returning if the number straight ahead returns. The other number then gets a gateway at the outside junction, without the count at the county line. Crossings also stay gateways on a road that takes another number through an outside junction and then returns under its own.
 - A road that keeps its number or name counts as returning at any distance within the mapped area. US 302 in Orange County, Vermont runs 11.5 miles outside and passes through a town. The model leaves out traffic to and from such places. A warning names each road that runs 5 miles or more outside.
+- One roadway of a divided road can cross a corner of the county while the other stays outside. Its entry and exit are now separate gateways. Neither allows a round trip on its own, so the run usually leaves both out and names them. Traffic on that roadway is missing. If it enters and leaves on the same side, the two can still become one false gateway.
+- A divided road that turns back by more than a right angle at an outside junction or roundabout is not followed around the turn. Its crossings stay gateways.
+- At a crossroads, an unnamed road can be read as going on along another unnamed road. If that one returns to the counties, a real gateway is lost. The notice lists the road as returning.
+- A main road that ends a short distance outside counts as leading away.
 - A divided road that turns back within 300 meters of where it left, after a long loop outside, is read as a turnaround. Its crossings stay gateways.
 - A gateway on an outside stretch can sit on a road that never enters the study counties. The model loads counts for those counties only, so the gateway can take a typical volume or none. It also treats all traffic on that road as bound to, from or through the study area. A warning names each one with its volume. None appeared in the 17 areas checked.
-- A smaller road that leaves from an outside stretch gets no gateway. Notices name each road that leaves and returns and each road that ends on one of those.
+- A smaller road that leaves from an outside stretch gets no gateway unless it carries the number or name of the returning road. If it gets none, a road from the county that ends on that stretch keeps its gateway, because it can still lead there. Notices name each road that leaves and returns and each road that ends on one of those.
 - Ramps that cross the boundary beside a gateway carry traffic that the model does not count there.
 - Only these two study areas have complete before and after runs. In 15 others, only the gateway lists were compared. Those lists showed both restored and removed gateways.
 
@@ -101,7 +105,7 @@ Keep using the [gateway check](local-evaluation.md#boundary-demand) for every st
 
 Three review rounds on the earlier engine ended without approval. In the last round, one reviewer approved and two requested changes. Both requests concerned the description of this defect and the instructions for planners. The text and the gateway check were corrected afterward. One of the four planned reviewers was unavailable for the last two rounds.
 
-A new review of the gateway correction began on December 23 with three reviewers. The fourth was still unavailable. All three requested changes in the first round. They reproduced faults in the rule and found an overstated test claim. Decisions [223 to 226](decisions.md) record the corrections. Approval of the corrected version is still open.
+A new review of the gateway correction began on December 23 with three reviewers. The fourth was still unavailable. All three requested changes in both of the first two rounds. They reproduced faults in the rule and found an overstated test claim. Decisions [223 to 233](decisions.md) record the corrections. Approval of the corrected version is still open.
 
 ## Next decisions
 

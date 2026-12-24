@@ -593,7 +593,7 @@ pub fn notices(say: &mut dyn FnMut(bool, &str, String), s: &ExternalSetup) {
             false,
             "external-stations",
             format!(
-                "{} road(s) leave the counties and come back within the mapped area, so the places where they cross are not stations: {}. The model treats each outside stretch as part of the study area. A freeway, expressway or principal arterial that leads away from a stretch gets a station there, unless it already has one at the county line. Smaller roads that lead away from a stretch do not, so their traffic is missing. Check these roads on a map.",
+                "{} road(s) leave the counties and come back within the mapped area, so the places where they cross are not stations: {}. The model treats each outside stretch as part of the study area. A freeway, expressway or principal arterial that leads away from a stretch gets a station there, unless it already has one at the county line. A smaller road gets one only if it carries the number or name of the returning road. The traffic of the others is missing. Check these roads on a map.",
                 s.returning_roads.len(),
                 s.returning_roads.join("; ")
             ),
@@ -604,7 +604,7 @@ pub fn notices(say: &mut dyn FnMut(bool, &str, String), s: &ExternalSetup) {
             false,
             "external-stations",
             format!(
-                "{} more road(s) leave the counties and end on one of those outside stretches. They lead nowhere else, so the places where they cross are not stations: {}.",
+                "{} more road(s) leave the counties and end on one of those outside stretches. A main road that leads away from there has its own station, so the places where these cross are not stations: {}.",
                 s.ending_roads.len(),
                 s.ending_roads.join("; ")
             ),
@@ -640,7 +640,7 @@ pub fn notices(say: &mut dyn FnMut(bool, &str, String), s: &ExternalSetup) {
             true,
             "external-stations",
             format!(
-                "{} station(s) are outside the counties, where a main road meets a road that leaves and comes back: {}. The model loads traffic counts for the study counties only, so such a station can lack its road's own count and take a typical volume, or none. Traffic that stays on the main road never enters the counties, but the model treats the whole volume as traffic to, from or through the study area. Check each volume, or add the neighboring county to the study.",
+                "{} station(s) are outside the counties, where a road leads away from one that leaves and comes back: {}. The model loads traffic counts for the study counties only, so such a station can lack its road's own count and take a typical volume, or none. Traffic that stays outside on that road never enters the counties, but the model treats the whole volume as traffic to, from or through the study area. Check each volume, or add the neighboring county to the study.",
                 borrowed.len(),
                 borrowed.join("; ")
             ),

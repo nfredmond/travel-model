@@ -19,9 +19,13 @@
 //! outside stretch.
 //! The two directions of a divided road can leave farther apart, where one of
 //! them weaves over the line. A group that only leads out and one of the same
-//! road that only leads in are one station within [`OPPOSITE_JOIN_M`]. Two
-//! groups are the same road when a crossing of one has the number or name of
-//! a crossing of the other.
+//! road that only leads in are one station within [`OPPOSITE_JOIN_M`]. A
+//! crossing that leads out and one that leads in join only when they face the
+//! same way. Facing opposite ways, they are where one roadway enters and
+//! leaves the region. Two
+//! directions are the same road when they share a route number, or a name
+//! when either has no number. One can carry a second number that the other
+//! does not.
 //! Freeway or expressway crossings within [`CARRIAGEWAY_JOIN_M`] are one
 //! station whatever their names, and so are unnamed crossings of one class.
 //! The station sits at the mean of its crossing points (of the group nearer
@@ -40,13 +44,13 @@
 //! sections of its class outside urban areas (all of the class when fewer
 //! than five are rural), and says so.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use tm_check::traffic::SectionMatch;
 use tm_data::hpms::{HpmsRegion, HpmsSection};
 use tm_roadnet::geom::haversine_m;
-use tm_roadnet::{FacilityClass, LonLat, OutsideStretch, RoadNetwork};
+use tm_roadnet::{FacilityClass, LonLat, OutsideStretch, RoadNetwork, road_ids};
 
 use super::factors::{
     CARRIAGEWAY_JOIN_M, COUNT_SEARCH_M, COUNT_SPREAD, OPPOSITE_JOIN_M, SAME_ROAD_JOIN_M,
@@ -221,6 +225,8 @@ pub fn group_crossings(
         class: StationClass,
         highway: String,
         key: Option<String>,
+        numbers: BTreeSet<String>,
+        names: BTreeSet<String>,
         label: String,
         outward: Option<bool>,
         from_outside: bool,
@@ -257,6 +263,8 @@ pub fn group_crossings(
                 class,
                 highway: l.highway.clone(),
                 key: road_key(&l.route_ref, &l.name),
+                numbers: road_ids(l.route_ref.as_deref(), None),
+                names: road_ids(None, l.name.as_deref()),
                 label: l
                     .route_ref
                     .clone()
@@ -276,9 +284,22 @@ pub fn group_crossings(
         }
         i
     }
+    let dot = |x: (f64, f64), y: (f64, f64)| x.0 * y.0 + x.1 * y.1;
+    // Whether the two directions are of one road.
+    let one_road = |a: &Cand, b: &Cand| {
+        if a.numbers.is_empty() || b.numbers.is_empty() {
+            !a.names.is_disjoint(&b.names)
+        } else {
+            !a.numbers.is_disjoint(&b.numbers)
+        }
+    };
     for i in 0..n {
         for j in (i + 1)..n {
             let (a, b) = (&cands[i], &cands[j]);
+            let directions = a.outward.is_some() && b.outward.is_some() && a.outward != b.outward;
+            if directions && dot(a.heading, b.heading) <= 0.0 {
+                continue;
+            }
             let d = haversine_m(a.point, b.point);
             let join = match (&a.key, &b.key) {
                 (Some(x), Some(y)) if x == y => d <= SAME_ROAD_JOIN_M,
@@ -317,13 +338,18 @@ pub fn group_crossings(
     let all = |members: &[usize], out: bool| members.iter().all(|&m| cands[m].outward == Some(out));
     let same_road = |x: &[usize], y: &[usize]| {
         x.iter()
-            .any(|&i| cands[i].key.is_some() && y.iter().any(|&j| cands[i].key == cands[j].key))
+            .any(|&i| y.iter().any(|&j| one_road(&cands[i], &cands[j])))
+    };
+    let facing = |members: &[usize]| {
+        members.iter().fold((0.0, 0.0), |v, &m| {
+            (v.0 + cands[m].heading.0, v.1 + cands[m].heading.1)
+        })
     };
     let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
     for (&a, x) in groups.iter().filter(|g| all(g.1, true)) {
         for (&b, y) in groups.iter().filter(|g| all(g.1, false)) {
             let d = haversine_m(mean(x), mean(y));
-            if same_road(x, y) && d <= OPPOSITE_JOIN_M {
+            if same_road(x, y) && d <= OPPOSITE_JOIN_M && dot(facing(x), facing(y)) > 0.0 {
                 pairs.push((d, a, b));
             }
         }

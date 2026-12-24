@@ -9,18 +9,20 @@
 //!
 //! **Following a road.** From each crossing the road is followed outside, a
 //! one-way road in its direction of travel, or against it from a crossing
-//! that leads in. Where only one other road meets it, that road is the
+//! that leads in. A two-way road is judged by its way out, and the roadway
+//! that brings its traffic back in is part of it. Where only one other road meets it, that road is the
 //! continuation, whatever its name. At a junction the continuation is the
 //! straightest road that shares a route number or name. A roundabout is one
-//! junction. Ramps and local streets are never followed. A road with no
-//! continuation ends there.
+//! junction. Ramps are never followed. A road with no continuation ends there,
+//! unless local streets with its own number or name bring it back to the
+//! counties. Maps often class the outside part of a road lower.
 //!
 //! **Judging a crossing.** It is no way out when its road
 //!
 //! - comes back to the counties under the same number or name, or under
 //!   another within [`RENAMED_RETURN_M`], or
-//! - ends on a road that does, with no other road straight ahead that leads
-//!   away and no minor road or gateway road leading away from there.
+//! - ends on a road that does, and no minor road and no road with a gateway
+//!   of its own at the county line leads away from there.
 //!
 //! Every other crossing is a gateway, at the county line. A road can change
 //! its name many times and come back far away, through towns that are places
@@ -93,8 +95,8 @@ pub struct OutsideRoads {
     /// One entry per returning path, each direction of travel separately,
     /// ordered by road and place.
     pub stretches: Vec<OutsideStretch>,
-    /// Roads that leave the counties and end on one of those, so they lead
-    /// nowhere else. Each runs from where it leaves to that junction.
+    /// Roads that leave the counties and end on one of those. A main road
+    /// that leads away from there has its own gateway. Each runs from where it leaves to that junction.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ending: Vec<OutsideStretch>,
     /// Car links on those stretches or between them, the ramps that join them
@@ -105,7 +107,7 @@ pub struct OutsideRoads {
 
 impl OutsideRoads {
     pub fn is_empty(&self) -> bool {
-        self.stretches.is_empty() && self.links.is_empty()
+        self.stretches.is_empty() && self.ending.is_empty() && self.links.is_empty()
     }
 }
 
@@ -264,6 +266,7 @@ pub(crate) struct Edge {
 }
 
 /// Where a followed road goes.
+#[derive(Clone)]
 enum End {
     /// Back to the counties, at this node.
     Returns(NodeKey),
@@ -274,6 +277,7 @@ enum End {
     Leaves,
 }
 
+#[derive(Clone)]
 struct Trace {
     links: Vec<usize>,
     /// Nodes passed outside the counties.
@@ -289,6 +293,17 @@ impl Trace {
         let k = self.nodes.iter().position(|n| nodes.contains(n))?;
         Some((self.nodes[k], self.links_to[k]))
     }
+}
+
+/// A road that crosses the county line and does not come back.
+struct Crossing {
+    link: usize,
+    /// Its end in the counties.
+    from: NodeKey,
+    trace: Trace,
+    /// The way in along a two-way road, followed against traffic. The two
+    /// ways differ where the road divides outside.
+    inbound: Option<Trace>,
 }
 
 struct Tracer<'a, 'b> {
@@ -322,10 +337,64 @@ impl Tracer<'_, '_> {
             .collect()
     }
 
+    /// The straightest local street that goes on from road `i` at `n` with one
+    /// of the numbers or names `ids`.
+    fn local_street(
+        &self,
+        i: usize,
+        n: NodeKey,
+        ids: &BTreeSet<String>,
+        open: &dyn Fn(usize, NodeKey) -> bool,
+    ) -> Option<(usize, NodeKey)> {
+        let back = self.roads[i].leaving(n);
+        self.junction(&n)
+            .iter()
+            .flat_map(|m| self.at[m].iter().map(move |&k| (k, *m)))
+            .filter(|&(k, m)| {
+                let r = &self.roads[k];
+                k != i
+                    && r.class == FacilityClass::Local
+                    && !r.ring
+                    && open(k, m)
+                    && !r.ids().is_disjoint(ids)
+            })
+            .map(|(k, m)| {
+                let out = self.roads[k].leaving(m);
+                (straightness(back, out), out, k, m)
+            })
+            .min_by(|x, y| {
+                y.0.total_cmp(&x.0)
+                    .then(x.1.0.total_cmp(&y.1.0))
+                    .then(x.1.1.total_cmp(&y.1.1))
+            })
+            .map(|x| (x.2, x.3))
+    }
+
     /// Follows road `start` away from its end `from`, against its direction
     /// of travel when it only leads to `from`.
     fn follow(&self, start: usize, from: NodeKey) -> Trace {
-        let with_traffic = self.roads[start].open_from(from);
+        self.follow_way(start, from, self.roads[start].open_from(from))
+    }
+
+    /// [`Tracer::follow`] with traffic, or against it.
+    fn follow_way(&self, start: usize, from: NodeKey, with_traffic: bool) -> Trace {
+        let mut stopped = None;
+        let t = self.follow_on(start, from, with_traffic, &mut stopped);
+        match stopped {
+            Some(s) if !matches!(t.end, End::Returns(_)) => s,
+            _ => t,
+        }
+    }
+
+    /// [`Tracer::follow_way`], going on along local streets of the same number
+    /// or name. The trace up to the first of them goes to `stopped`.
+    fn follow_on(
+        &self,
+        start: usize,
+        from: NodeKey,
+        with_traffic: bool,
+        stopped: &mut Option<Trace>,
+    ) -> Trace {
         let mut ids = self.roads[start].ids();
         let mut used = BTreeSet::from([start]);
         let mut t = Trace {
@@ -354,7 +423,7 @@ impl Tracer<'_, '_> {
             let next = match others.as_slice() {
                 [] => {
                     t.end = End::Stops(n, Vec::new());
-                    return t;
+                    None
                 }
                 &[only] => Some(only).filter(|&(k, m)| open(k, m)),
                 _ => {
@@ -386,10 +455,19 @@ impl Tracer<'_, '_> {
                             .map(|x| (x.2, x.3))
                             .collect();
                         t.end = End::Stops(n, straight);
-                        return t;
                     }
                     on.map(|x| (x.2, x.3))
                 }
+            };
+            let next = if matches!(t.end, End::Stops(..)) {
+                let local = self.local_street(i, n, &ids, &open);
+                if local.is_some() {
+                    stopped.get_or_insert_with(|| t.clone());
+                    t.end = End::Leaves;
+                }
+                local
+            } else {
+                next
             };
             let Some((k, m)) = next.filter(|x| used.insert(x.0)) else {
                 return t;
@@ -479,14 +557,16 @@ impl Tracer<'_, '_> {
     }
 
     /// Whether a road ends at one of `nodes`, with no road straight ahead
-    /// that leads away from them.
-    fn ends_on(&self, t: &Trace, nodes: &BTreeSet<NodeKey>) -> bool {
+    /// that leads away from them without a gateway of its own there.
+    fn ends_on(&self, t: &Trace, nodes: &BTreeSet<NodeKey>, returning: &BTreeSet<usize>) -> bool {
         match &t.end {
             End::Stops(n, straight) => {
                 self.junction(n).iter().any(|m| nodes.contains(m))
                     && straight.iter().all(|&(k, m)| {
                         let on = self.follow(k, m);
-                        matches!(on.end, End::Returns(_)) || on.meets(nodes).is_some()
+                        matches!(on.end, End::Returns(_))
+                            || on.meets(nodes).is_some()
+                            || self.gets_gateway(k, m, returning)
                     })
             }
             _ => false,
@@ -598,18 +678,19 @@ impl Tracer<'_, '_> {
     }
 
     /// Adds the ramps that join `nodes` to other roads, up to those roads.
+    /// Local streets on the way are not the roads they join.
     fn add_ramps(&self, nodes: &mut BTreeSet<NodeKey>) {
         let ramp = |k: usize| self.roads[k].ramp();
         let mut stack: Vec<NodeKey> = nodes.iter().copied().collect();
         while let Some(n) = stack.pop() {
             for &k in &self.at[&n] {
                 let m = self.roads[k].other(n);
-                if ramp(k)
-                    && !self.home(m)
-                    && nodes.insert(m)
-                    && self.at[&m].iter().all(|&j| ramp(j))
-                {
-                    stack.push(m);
+                if ramp(k) && !self.home(m) && nodes.insert(m) {
+                    let junction = self.junction(&m);
+                    nodes.extend(junction);
+                    if self.roads_at(m).iter().all(|x| ramp(x.0)) {
+                        stack.extend(junction);
+                    }
                 }
             }
         }
@@ -662,7 +743,7 @@ pub(crate) fn find_edge(
     let mut edge = Edge::default();
     // Links of the returning roads.
     let mut returning: BTreeSet<usize> = BTreeSet::new();
-    let mut open: Vec<(usize, NodeKey, Trace)> = Vec::new();
+    let mut open: Vec<Crossing> = Vec::new();
     for (i, r) in roads.iter().enumerate().filter(|(_, r)| r.followed()) {
         let from = match (t.home(r.a), t.home(r.b)) {
             (true, false) => r.a,
@@ -679,7 +760,16 @@ pub(crate) fn find_edge(
             edge.nodes.extend(&trace.nodes);
             returning.extend(&trace.links);
         } else {
-            open.push((i, from, trace));
+            let inbound = r
+                .two_way
+                .then(|| t.follow_way(i, from, false))
+                .filter(|x| !matches!(x.end, End::Returns(_)));
+            open.push(Crossing {
+                link: i,
+                from,
+                trace,
+                inbound,
+            });
         }
     }
     // Roads that end on a returning road, or on one of these.
@@ -688,26 +778,29 @@ pub(crate) fn find_edge(
         // Links that already lead to a gateway at the county line.
         served = open
             .iter()
-            .flat_map(|x| x.2.links.iter().copied())
+            .flat_map(|x| [Some(&x.trace), x.inbound.as_ref()])
+            .flatten()
+            .flat_map(|x| x.links.iter().copied())
             .collect::<BTreeSet<usize>>();
         t.add_ramps(&mut edge.nodes);
         while t.add_links_between(&mut edge.nodes, &mut returning, &served) {
             t.add_ramps(&mut edge.nodes);
         }
         let (ending, rest): (Vec<_>, Vec<_>) = open.into_iter().partition(|x| {
-            t.ends_on(&x.2, &edge.nodes) && !t.leads_on(&x.2, &edge.nodes, &returning, &served)
+            t.ends_on(&x.trace, &edge.nodes, &returning)
+                && !t.leads_on(&x.trace, &edge.nodes, &returning, &served)
         });
         open = rest;
         if ending.is_empty() {
             break;
         }
-        for (_, from, trace) in ending {
-            edge.ending.extend(t.ending(&trace, from));
-            edge.nodes.extend(&trace.nodes);
-            returning.extend(&trace.links);
+        for x in ending {
+            edge.ending.extend(t.ending(&x.trace, x.from));
+            edge.nodes.extend(&x.trace.nodes);
+            returning.extend(&x.trace.links);
         }
     }
-    edge.gateways = open.iter().map(|x| (x.0, x.1)).collect();
+    edge.gateways = open.iter().map(|x| (x.link, x.from)).collect();
     for &n in &edge.nodes {
         for k in t.ways_out(n, &edge.nodes) {
             if !served.contains(&k) && t.gets_gateway(k, n, &returning) {

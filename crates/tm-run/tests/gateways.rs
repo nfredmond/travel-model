@@ -840,16 +840,102 @@ fn a_main_road_between_two_outside_stretches_is_no_gateway() {
     }
 }
 
+/// Maps often class the outside part of a road lower. It is still the same
+/// road by its number or name.
+#[test]
+fn a_road_that_returns_as_a_local_street_has_no_station() {
+    let stretch = |hw: &str, outside: &str, name: &str| {
+        vec![
+            two(hw, "R 1", &[(2.0, 9.0), (2.0, 10.4)]),
+            two(
+                outside,
+                name,
+                &[(2.0, 10.4), (2.0, 11.0), (5.0, 11.0), (5.0, 10.4)],
+            ),
+            two(hw, "R 1", &[(5.0, 10.4), (5.0, 9.0)]),
+        ]
+    };
+    for hw in ["primary", "secondary", "tertiary"] {
+        for outside in ["unclassified", "residential"] {
+            let mut roads = stretch(hw, outside, "R 1");
+            check(&format!("{hw} as {outside}"), &roads, &[]);
+            // Another road ends where the class changes.
+            roads.push(two("tertiary", "R 5", &[(3.0, 9.0), (2.0, 10.4)]));
+            check(
+                &format!("{hw} as {outside}, with a road ending on it"),
+                &roads,
+                &[],
+            );
+            // A local street of another name is not the same road.
+            check(
+                &format!("{hw} ending at another {outside} street"),
+                &stretch(hw, outside, "R 7"),
+                &[("R 1", (2.0, 9.7), 1), ("R 1", (5.0, 9.7), 1)],
+            );
+            // A street that leads away does not make its road a gateway.
+            check(
+                &format!("{hw} ending on an outside stretch, then {outside}"),
+                &[
+                    two(
+                        "motorway",
+                        "R 9",
+                        &[
+                            (2.0, 9.0),
+                            (2.0, 11.0),
+                            (5.0, 11.0),
+                            (8.0, 11.0),
+                            (8.0, 9.0),
+                        ],
+                    ),
+                    two(hw, "R 1", &[(5.0, 9.0), (5.0, 11.0)]),
+                    two(outside, "R 1", &[(5.0, 11.0), (5.0, 40.0)]),
+                ],
+                &[],
+            );
+        }
+    }
+}
+
+/// One roadway of a divided road cuts across the county's corner and the
+/// other stays outside. The two crossings are opposite ends of a trip through
+/// the county, not two sides of one gateway.
+#[test]
+fn an_entry_and_an_exit_of_one_roadway_are_not_one_station() {
+    for hw in CLASSES {
+        // 2.3 and 1.4 km between the crossings.
+        for (row, entry, exit) in [(2.0, 0.75, 2.5), (1.0, 0.25, 1.5)] {
+            check(
+                &format!("{hw} with one roadway across the corner, row {row}"),
+                &[
+                    one(
+                        hw,
+                        "R 1",
+                        &[
+                            (-30.0, 8.0),
+                            (-0.5, 8.0),
+                            (row, 9.0),
+                            (row + 1.0, 11.0),
+                            (row + 1.0, 40.0),
+                        ],
+                    ),
+                    one(hw, "R 1", &[(-1.0, 40.0), (-30.0, 12.0)]),
+                ],
+                &[("R 1", (entry, 8.5), 1), ("R 1", (exit, 10.0), 1)],
+            );
+        }
+    }
+}
+
 /// Interstate 89 at a county corner: one direction leaves, clips the corner
 /// and leaves again. The other enters once, 3.3 km away.
 #[test]
 fn the_two_directions_are_one_station_when_only_one_weaves() {
     for hw in CLASSES {
-        let roads = |gap: f64| {
+        let roads = |gap: f64, out: &str| {
             vec![
                 one(
                     hw,
-                    "R 1",
+                    out,
                     &[
                         (5.0, 9.0),
                         (5.0, 10.3),
@@ -873,11 +959,14 @@ fn the_two_directions_are_one_station_when_only_one_weaves() {
             ]
         };
         // It sits where the group nearer the center crosses.
-        check(
-            &format!("{hw} with one weaving direction"),
-            &roads(3.0),
-            &[("R 1", (5.1, 9.7), 2)],
-        );
+        // One direction can carry a second number there.
+        for out in ["R 1", "R 1;R 4"] {
+            check(
+                &format!("{hw} with one weaving direction, {out}"),
+                &roads(3.0, out),
+                &[("R 1", (5.1, 9.7), 2)],
+            );
+        }
     }
 }
 
@@ -1079,6 +1168,115 @@ fn a_link_within_an_outside_interchange_is_no_gateway() {
     }
 }
 
+/// A main road from the county divides where it crosses an outside stretch.
+/// Its gateway is at the county line, for both roadways.
+#[test]
+fn a_road_that_divides_outside_has_one_gateway() {
+    for hw in CLASSES {
+        // The stretch is 0.8 and 2.8 km out.
+        for col in [11.0, 13.5] {
+            let mut roads = vec![
+                two(
+                    hw,
+                    "R 1",
+                    &[
+                        (2.0, 9.0),
+                        (2.0, col),
+                        (4.9, col),
+                        (5.1, col),
+                        (8.0, col),
+                        (8.0, 9.0),
+                    ],
+                ),
+                two("primary", "R 2", &[(5.0, 9.0), (5.0, col - 0.5)]),
+                one(
+                    "primary",
+                    "R 2",
+                    &[(5.0, col - 0.5), (4.9, col), (5.0, col + 0.5)],
+                ),
+                one(
+                    "primary",
+                    "R 2",
+                    &[(5.0, col + 0.5), (5.1, col), (5.0, col - 0.5)],
+                ),
+                two("primary", "R 2", &[(5.0, col + 0.5), (5.0, 40.0)]),
+            ];
+            check(
+                &format!("a main road dividing across {hw} at column {col}"),
+                &roads,
+                &[("R 2", (5.0, 0.5 * (8.5 + col)), 1)],
+            );
+            // It can also end there, one roadway on each side.
+            roads.truncate(2);
+            roads.push(one("primary", "R 2", &[(5.0, col - 0.5), (4.9, col)]));
+            roads.push(one("primary", "R 2", &[(5.1, col), (5.0, col - 0.5)]));
+            check(
+                &format!("a main road dividing to end on {hw} at column {col}"),
+                &roads,
+                &[],
+            );
+        }
+    }
+}
+
+/// The ramps of an outside interchange can end at roundabouts, and driveways
+/// can meet them on the way.
+#[test]
+fn ramps_reach_the_cross_road_past_roundabouts_and_driveways() {
+    for hw in CLASSES {
+        let ring = |pts: &[P]| Way {
+            roundabout: true,
+            ..one("primary", "", pts)
+        };
+        let mut roads = interchange(hw, two("primary", "R 2", &[(5.0, 11.3), (5.0, 40.0)]));
+        roads.push(ring(&[
+            (5.0, 11.2),
+            (4.95, 11.25),
+            (5.0, 11.3),
+            (5.05, 11.25),
+            (5.0, 11.2),
+        ]));
+        roads.push(ring(&[
+            (5.0, 10.7),
+            (5.05, 10.65),
+            (5.0, 10.6),
+            (4.95, 10.65),
+            (5.0, 10.7),
+        ]));
+        roads.push(two("primary", "R 2", &[(5.05, 11.25), (5.05, 10.65)]));
+        check(
+            &format!("{hw} interchange with roundabouts"),
+            &roads,
+            &[("R 2", (5.0, 11.3), 1)],
+        );
+        let mut roads = interchange(
+            hw,
+            two(
+                "primary",
+                "R 2",
+                &[(5.0, 10.7), (5.0, 11.2), (5.0, 12.0), (5.0, 40.0)],
+            ),
+        );
+        for (row, col) in [(4.8, 11.2), (5.2, 11.2), (5.2, 10.7), (4.8, 10.7)] {
+            roads.push(two(
+                "residential",
+                "",
+                &[
+                    (row, col),
+                    (row + 0.02, col + 0.05),
+                    (row - 0.02, col + 0.05),
+                    (row, col),
+                ],
+            ));
+        }
+        check(
+            &format!("{hw} interchange with driveways on the ramps"),
+            &roads,
+            &[("R 2", (5.0, 11.2), 1)],
+        );
+    }
+}
+
 /// A road from the county merges at a slant onto one that only returns. The
 /// returning road lies straight ahead, and it leads nowhere else.
 #[test]
@@ -1111,6 +1309,15 @@ fn a_road_merging_onto_an_outside_stretch_is_no_way_out() {
                 &roads,
                 &[("R 3", (3.5, 9.8), 1)],
             );
+            // A main road ahead has its own gateway, and one is enough.
+            for main in ["primary", "motorway"] {
+                roads[2].highway = main.into();
+                check(
+                    &format!("{minor} meeting {hw} with a {main} ahead"),
+                    &roads,
+                    &[("R 4", (5.0, 11.0), 1)],
+                );
+            }
         }
     }
 }

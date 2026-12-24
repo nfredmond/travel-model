@@ -1028,7 +1028,7 @@ fn the_notices_name_what_the_gateways_leave_out() {
     let topics = [
         "end on one of those outside stretches",
         "run 5 miles or more outside the counties",
-        "where a main road meets a road that leaves and comes back",
+        "where a road leads away from one that leaves and comes back",
         "the highest is at least 1.5 times the lowest",
     ];
     let plain = said(&s);
