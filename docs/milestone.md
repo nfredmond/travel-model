@@ -25,8 +25,8 @@ The engine, desktop and website have separate checks. Development studies used i
 
 ### Engine and comparisons
 
-- On Windows x64, 1,470 Rust tests passed across 150 groups. The standard suite ignored 25 tests. Formatting and strict Clippy passed. The run checked the pinned source revisions and reused matching reference fixtures. All 29,525 comparisons in fresh run `b9e5f2276bfc410eba71a5eafed2613a` matched the [embedded ledger](parity-ledger.md). They include 10 internal comparisons. The upstream cases remain pinned to ActivitySim 1.6.0 and AequilibraE 1.7.2. See the [breakdown](capabilities.md#what-the-tests-establish). No new upstream method was ported.
-- The development engine identity is `43bd4845ee3377f1d3773ba7b3594260`. Four reference setup tests, one build identity test and 50 independent audit tests passed separately. Python is used for these development checks only. Matching the example calculations cannot establish that a selected region, network or traveler response is representative.
+- On Windows x64, 1,493 Rust tests passed across 151 groups. The standard suite ignored 25 tests. Formatting and strict Clippy passed. The run checked the pinned source revisions and reused matching reference fixtures. All 29,525 comparisons in fresh run `c1e7c7f2a6cb4cf198721381e4788e6b` matched the [embedded ledger](parity-ledger.md). They include 10 internal comparisons. The upstream cases remain pinned to ActivitySim 1.6.0 and AequilibraE 1.7.2. See the [breakdown](capabilities.md#what-the-tests-establish). No new upstream method was ported.
+- The development engine identity is `f222417106dc3c03043efaffbe06df18`. The studies described below under this heading and the next used earlier development engines. The gateway results name the rule they used. Four reference setup tests, one build identity test and 50 independent audit tests passed separately. Python is used for these development checks only. Matching the example calculations cannot establish that a selected region, network or traveler response is representative.
 - An intermediate full run exposed an empty-folder command that returned the wrong exit code. The command now reports an unfinished study before attempting verification. The repeat checks reject an altered result, a changed working input, an incorrect donor and a change during observation gathering. The [independent export audit](../reference/audit_comparison.py) verified two later checks and one earlier study's reconstruction against their receipts and caches. It rejected a one-byte change to an exported digest and kept the earlier working files labeled unverified.
 - Two uninterrupted Windows runs used identical sources, settings, engine and seed with one and four workers. The independent audit verified both inventories. A separate comparison found identical bytes in every repeatable file. This test does not cover other operating systems.
 - The adjustment tests distinguish an observed zero, an empty target list and a target lost after feedback. Count tests cover contradictory movements, duplicate observations, shared roads across roles, boundary inputs, zero denominators, screenline gaps, stale plans and altered maps. The seed tests reject missing pairs, duplicate seeds and changed inputs.
@@ -46,8 +46,8 @@ The engine, desktop and website have separate checks. Development studies used i
 
 ### Distribution and website
 
-- The [package checks](distribution.md#candidate-verification) matched 273 files in each local Windows x64 payload. The portable ZIP contained 12,267,615 bytes, setup EXE 10,309,001 and MSI 14,069,094. The app self-test verified the version, identifier, ledger and engine identity. The checks found license text for 287 Rust crates and 25 JavaScript packages. The controls rejected all 36 deliberate defects. The packages are unsigned. Sizes and checksums can change on rebuild.
-- Local verification extracted the installers without installing them. The separate disposable Windows job is designed to test installation, same-family upgrade and removal. It has not yet run on this revision. Its profile markers test retention. The saved-study check above verifies actual study compatibility.
+- The [package checks](distribution.md#candidate-verification) matched 273 files in each local Windows x64 payload. The portable ZIP contained 12,368,671 bytes, setup EXE 10,380,423 and MSI 14,167,398. The app self-test verified the version, identifier, ledger and engine identity. The checks found license text for 287 Rust crates and 25 JavaScript packages. The controls rejected all 36 deliberate defects. The packages are unsigned. Sizes and checksums can change on rebuild.
+- Local verification extracted the installers without installing them. A separate disposable Windows job tests installation, same-family upgrade and removal. It passed on the revision before the gateway correction. Check its result on this revision before using an installer. Its profile markers test retention. The saved-study check above verifies actual study compatibility.
 - The website tests exercise download links, claims, map controls and failure recovery. A protected preview on the existing Vercel project was checked at 1,440, 390 and 320 CSS pixels. The preview used the tracked release images and screenshot. The existing release page, assets and checksum list were checked. The live site and the 0.1.0 release notes changed only to add the gateway warning. The release files and access controls are unchanged.
 
 ## Gateway correction
@@ -82,6 +82,8 @@ The old rule reproduces the published -6.6%. That result therefore included the 
 
 Agreement with counts did not improve here. A correct boundary does not make the borrowed travel behavior fit the region.
 
+Both study areas were run again after the corrections that followed the review. Every volume and count comparison stayed the same. Only warnings and notices changed.
+
 **Remaining limits**
 
 - The map data ends about 5 kilometers past the county line. A road that returns farther out counts as leading away.
@@ -97,11 +99,13 @@ Keep using the [gateway check](local-evaluation.md#boundary-demand) for every st
 
 ## Independent review
 
-Three review rounds on the earlier engine ended without approval. In the last round, one reviewer approved and two requested changes. Both requests concerned the description of this defect and the instructions for planners. The text and the gateway check were corrected afterward. The reviewers have not seen those corrections or the new gateway rule. One of the four planned reviewers was unavailable for the last two rounds.
+Three review rounds on the earlier engine ended without approval. In the last round, one reviewer approved and two requested changes. Both requests concerned the description of this defect and the instructions for planners. The text and the gateway check were corrected afterward. One of the four planned reviewers was unavailable for the last two rounds.
+
+A new review of the gateway correction began on December 23 with three reviewers. The fourth was still unavailable. All three requested changes in the first round. They reproduced faults in the rule and found an overstated test claim. Decisions [223 to 226](decisions.md) record the corrections. Approval of the corrected version is still open.
 
 ## Next decisions
 
-1. Review the changed engine independently. Then examine why commuting and through traffic together exceed the count on Interstate 89. The public website and the 0.1.0 release page have carried a warning about the old rule since December 23.
+1. Complete the independent review of the changed engine. Then examine why commuting and through traffic together exceed the count on Interstate 89. The public website and the 0.1.0 release page have carried a warning about the old rule since December 23.
 2. Before publishing, verify the exact revision, both Windows installer paths, accessibility and the download experience. Confirm the [distribution checklist](distribution.md) and any outstanding independent review objections. Keep the earlier download available.
 3. For a local application, decide whether the observation set is suitable. Exclude direct and indirect calibration inputs before claiming any independent test. Resolve unrealistic route access, missing markets and large directional errors before fitting more terms.
 4. The proposed experiment after that is a reversible one-direction road closure with fixed coefficients, an unmodified control, a disconnected case and a measured detour. Follow the [acceptance tests](roadmap.md). No project impact, induced demand, safety or policy forecast has been demonstrated.
