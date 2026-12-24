@@ -50,7 +50,7 @@ use serde::{Deserialize, Serialize};
 use tm_check::traffic::SectionMatch;
 use tm_data::hpms::{HpmsRegion, HpmsSection};
 use tm_roadnet::geom::haversine_m;
-use tm_roadnet::{FacilityClass, LonLat, OutsideStretch, RoadNetwork, road_ids};
+use tm_roadnet::{FacilityClass, LonLat, OutsideStretch, RoadNetwork, road_ids, takes_station};
 
 use super::factors::{
     CARRIAGEWAY_JOIN_M, COUNT_SEARCH_M, COUNT_SPREAD, OPPOSITE_JOIN_M, SAME_ROAD_JOIN_M,
@@ -118,6 +118,11 @@ pub struct Station {
     /// a typical volume, or none, where the road itself is counted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_outside_stretch: bool,
+    /// True when the road passes through a small part of the counties and
+    /// its two ends are this one station: two of its crossings lead out more
+    /// than 60 degrees apart.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub both_ends: bool,
 }
 
 impl Station {
@@ -234,7 +239,9 @@ pub fn group_crossings(
     let mut cands: Vec<Cand> = Vec::new();
     for c in &net.boundary_crossings {
         let l = &net.car.links[(c.link_id - 1) as usize];
-        match osm_class(l.class, &l.highway) {
+        // A turn lane or slip road has its road beside it.
+        let class = osm_class(l.class, &l.highway).filter(|_| !l.highway.ends_with("_link"));
+        match class {
             Some(class) => cands.push(Cand {
                 link: l.id,
                 node: c.outer_node,
@@ -271,6 +278,7 @@ pub fn group_crossings(
                     .or(l.name.clone())
                     .unwrap_or_else(|| format!("unnamed {}", class.label())),
             }),
+            None if takes_station(l.class) => *skipped.entry("slip road".into()).or_default() += 1,
             None => *skipped.entry(l.class.label().to_string()).or_default() += 1,
         }
     }
@@ -302,7 +310,9 @@ pub fn group_crossings(
             }
             let d = haversine_m(a.point, b.point);
             let join = match (&a.key, &b.key) {
-                (Some(x), Some(y)) if x == y => d <= SAME_ROAD_JOIN_M,
+                (Some(x), Some(y)) if x == y || (directions && one_road(a, b)) => {
+                    d <= SAME_ROAD_JOIN_M
+                }
                 (None, None) if a.class == b.class => d <= CARRIAGEWAY_JOIN_M,
                 _ => false,
             } || (a.class == StationClass::Freeway
@@ -433,6 +443,12 @@ pub fn group_crossings(
             road_key: cands[best].key.clone(),
             heading: (hx, hy),
             from_outside_stretch: members.iter().any(|&m| cands[m].from_outside),
+            both_ends: members.iter().any(|&x| {
+                members.iter().any(|&y| {
+                    let (a, b) = (&cands[x], &cands[y]);
+                    !a.from_outside && !b.from_outside && dot(a.heading, b.heading) < 0.5
+                })
+            }),
         });
     }
     (out, skipped)
@@ -682,6 +698,7 @@ pub fn size_stations(
                 .iter()
                 .filter(|((layer, _), s)| {
                     *layer == m.layer
+                        && !m.route_id.trim().is_empty()
                         && s.route_id == m.route_id
                         && s.facility_type == Some(m.facility_type)
                         && s.paths

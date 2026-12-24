@@ -12,8 +12,9 @@
 //! that leads in. A two-way road is judged by its way out, and the roadway
 //! that brings its traffic back in is part of it. Where only one other road meets it, that road is the
 //! continuation, whatever its name. At a junction the continuation is the
-//! straightest road that shares a route number or name. A roundabout is one
-//! junction. Ramps are never followed. A road with no continuation ends there,
+//! straightest road that shares a route number, or a name if there is none.
+//! Two numbered roads are never one road by name alone. A roundabout is one
+//! junction. Freeway and expressway ramps are never followed. A road with no continuation ends there,
 //! unless local streets with its own number or name bring it back to the
 //! counties. Maps often class the outside part of a road lower.
 //!
@@ -149,6 +150,24 @@ pub fn road_ids(route_ref: Option<&str>, name: Option<&str>) -> BTreeSet<String>
         .chain(name.map(|n| format!("name {}", clean(n))))
         .filter(|s| s != "ref " && s != "name ")
         .collect()
+}
+
+/// Whether two sets of [`road_ids`] are of one road. Two numbered roads need
+/// a number in common. They can share a street name and still be two roads.
+fn one_road(a: &BTreeSet<String>, b: &BTreeSet<String>) -> bool {
+    if numbered(a) && numbered(b) {
+        share_number(a, b)
+    } else {
+        !a.is_disjoint(b)
+    }
+}
+
+fn numbered(ids: &BTreeSet<String>) -> bool {
+    ids.iter().any(|s| s.starts_with("ref "))
+}
+
+fn share_number(a: &BTreeSet<String>, b: &BTreeSet<String>) -> bool {
+    a.intersection(b).any(|s| s.starts_with("ref "))
 }
 
 impl Road<'_> {
@@ -338,14 +357,14 @@ impl Tracer<'_, '_> {
     }
 
     /// The straightest local street that goes on from road `i` at `n` with one
-    /// of the numbers or names `ids`.
+    /// of the numbers or names `ids`, and how straight ahead it is.
     fn local_street(
         &self,
         i: usize,
         n: NodeKey,
         ids: &BTreeSet<String>,
         open: &dyn Fn(usize, NodeKey) -> bool,
-    ) -> Option<(usize, NodeKey)> {
+    ) -> Option<(f64, usize, NodeKey)> {
         let back = self.roads[i].leaving(n);
         self.junction(&n)
             .iter()
@@ -356,7 +375,7 @@ impl Tracer<'_, '_> {
                     && r.class == FacilityClass::Local
                     && !r.ring
                     && open(k, m)
-                    && !r.ids().is_disjoint(ids)
+                    && one_road(&r.ids(), ids)
             })
             .map(|(k, m)| {
                 let out = self.roads[k].leaving(m);
@@ -367,7 +386,18 @@ impl Tracer<'_, '_> {
                     .then(x.1.0.total_cmp(&y.1.0))
                     .then(x.1.1.total_cmp(&y.1.1))
             })
-            .map(|x| (x.2, x.3))
+            .map(|x| (x.0, x.2, x.3))
+    }
+
+    /// Whether road `i` or `k`, the only two that meet at `n`, goes on from
+    /// there as a local street. Then this is a junction.
+    fn local_junction(&self, i: usize, k: usize, n: NodeKey, m: NodeKey) -> bool {
+        let any = |_: usize, _: NodeKey| true;
+        self.local_street(i, n, &self.roads[i].ids(), &any)
+            .is_some()
+            || self
+                .local_street(k, m, &self.roads[k].ids(), &any)
+                .is_some()
     }
 
     /// Follows road `start` away from its end `from`, against its direction
@@ -425,7 +455,9 @@ impl Tracer<'_, '_> {
                     t.end = End::Stops(n, Vec::new());
                     None
                 }
-                &[only] => Some(only).filter(|&(k, m)| open(k, m)),
+                &[only] if !self.local_junction(i, only.0, n, only.1) => {
+                    Some(only).filter(|&(k, m)| open(k, m))
+                }
                 _ => {
                     // A tie needs two roads on top of each other. The lowest
                     // direction breaks it.
@@ -443,11 +475,13 @@ impl Tracer<'_, '_> {
                             .then(x.1.0.total_cmp(&y.1.0))
                             .then(x.1.1.total_cmp(&y.1.1))
                     });
-                    let same = |k: usize| !self.roads[k].ids().is_disjoint(&ids);
-                    // The other side of a divided road is not its way on.
+                    let same = |k: usize| one_road(&self.roads[k].ids(), &ids);
+                    // The other side of a divided road is not its way on. A
+                    // shared number outranks a shared name.
                     let on = ahead
                         .iter()
-                        .find(|x| same(x.2) && (x.0 >= 0.0 || self.roads[x.2].two_way));
+                        .filter(|x| same(x.2) && (x.0 >= -STRAIGHT_COS || self.roads[x.2].two_way))
+                        .min_by_key(|x| !share_number(&self.roads[x.2].ids(), &ids));
                     if on.is_none() {
                         let straight = ahead
                             .iter()
@@ -459,13 +493,19 @@ impl Tracer<'_, '_> {
                     on.map(|x| (x.2, x.3))
                 }
             };
-            let next = if matches!(t.end, End::Stops(..)) {
-                let local = self.local_street(i, n, &ids, &open);
+            let next = if let End::Stops(_, straight) = &t.end {
+                // Unless a road of another name lies straighter ahead.
+                let back = self.roads[i].leaving(n);
+                let ahead =
+                    |&(k, m): &(usize, NodeKey)| straightness(back, self.roads[k].leaving(m));
+                let local = self
+                    .local_street(i, n, &ids, &open)
+                    .filter(|x| straight.iter().all(|s| ahead(s) <= x.0));
                 if local.is_some() {
                     stopped.get_or_insert_with(|| t.clone());
                     t.end = End::Leaves;
                 }
-                local
+                local.map(|x| (x.1, x.2))
             } else {
                 next
             };
@@ -474,8 +514,15 @@ impl Tracer<'_, '_> {
             };
             t.links.push(k);
             let of_next = self.roads[k].ids();
-            let shared: BTreeSet<String> = ids.intersection(&of_next).cloned().collect();
-            ids = if shared.is_empty() { of_next } else { shared };
+            // A stretch without a number does not end the road's number.
+            let keeps = !numbered(&of_next);
+            ids = if one_road(&ids, &of_next) {
+                ids.into_iter()
+                    .filter(|s| of_next.contains(s) || (keeps && s.starts_with("ref ")))
+                    .collect()
+            } else {
+                of_next
+            };
             n = self.roads[k].other(m);
             i = k;
         }
@@ -526,7 +573,7 @@ impl Tracer<'_, '_> {
             && !self.roads[last].two_way
             && gap <= SAME_PLACE_M
             && outside > DETOUR * gap;
-        let renamed = self.roads[first].ids().is_disjoint(&self.roads[last].ids())
+        let renamed = !one_road(&self.roads[first].ids(), &self.roads[last].ids())
             && outside > RENAMED_RETURN_M;
         (!turnaround && !renamed).then(|| OutsideStretch {
             road: self.roads[first].label(),

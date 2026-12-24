@@ -807,6 +807,7 @@ pub(crate) mod tests {
             road_key: None,
             heading: (0.0, 0.0),
             from_outside_stretch: false,
+            both_ends: false,
         }
     }
 

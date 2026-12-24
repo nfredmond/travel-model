@@ -24,6 +24,7 @@ pub(super) fn station(id: i64, aadt: f64, su: f64, cu: f64) -> Station {
         road_key: None,
         heading: (0.0, 0.0),
         from_outside_stretch: false,
+        both_ends: false,
     }
 }
 
@@ -680,6 +681,7 @@ fn a_station_reports_counts_that_disagree_on_its_route() {
     let here = base[0].location;
     // A count at the station, and another `north` meters away.
     let range = |other: i64, route: &str, facility_type: u8, north: f64| {
+        let own = if route.is_empty() { "" } else { "A101" };
         let along = |m: f64| {
             let y = here.lat + m / 111_000.0;
             vec![
@@ -697,7 +699,7 @@ fn a_station_reports_counts_that_disagree_on_its_route() {
                 state: tm_data::region::StateFips::new("09").unwrap(),
                 data_year: 2025,
                 service_url: String::new(),
-                sections: vec![hpms_section(1, "A101", 10_000, along(0.0)), far],
+                sections: vec![hpms_section(1, own, 10_000, along(0.0)), far],
             }],
         };
         let matches = [SectionMatch {
@@ -706,7 +708,7 @@ fn a_station_reports_counts_that_disagree_on_its_route() {
                 year: 2025,
             },
             objectid: 1,
-            route_id: "A101".into(),
+            route_id: own.into(),
             f_system: 4,
             facility_type: 2,
             aadt: 10_000,
@@ -738,6 +740,8 @@ fn a_station_reports_counts_that_disagree_on_its_route() {
     assert_eq!(range(15_000, "A102", 2, 200.0), None);
     assert_eq!(range(4_000, "A101", 1, 200.0), None);
     assert_eq!(range(15_000, "A101", 2, 1_100.0), None);
+    // Two records without a route are not known to be on one.
+    assert_eq!(range(15_000, "", 2, 200.0), None);
 }
 
 /// A road that changes its number or name at the line takes the count on
@@ -1030,6 +1034,7 @@ fn the_notices_name_what_the_gateways_leave_out() {
         "run 5 miles or more outside the counties",
         "where a road leads away from one that leaves and comes back",
         "the highest is at least 1.5 times the lowest",
+        "both ends of a road that crosses a small part of the counties",
     ];
     let plain = said(&s);
     assert!(
@@ -1041,6 +1046,7 @@ fn the_notices_name_what_the_gateways_leave_out() {
     s.long_returns = vec!["US 302 (north edge, 11.5 mi)".into()];
     s.stations[1].from_outside_stretch = true;
     s.stations[1].volume_source = "no volume".into();
+    s.stations[0].both_ends = true;
     s.stations[0].count = Some(stations::StationCount {
         route_range: Some((12_000, 20_000)),
         ..count
@@ -1057,6 +1063,7 @@ fn the_notices_name_what_the_gateways_leave_out() {
             true,
             format!("{} (20000, from 12000 to 20000)", s.stations[0].label()),
         ),
+        (true, s.stations[0].label()),
     ];
     for (topic, (warning, name)) in topics.iter().zip(named) {
         let hit: Vec<_> = all.iter().filter(|x| x.1.contains(topic)).collect();

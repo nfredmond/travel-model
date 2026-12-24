@@ -19,13 +19,14 @@ use tm_run::external::stations::{Station, group_crossings, list_stretches, size_
 /// columns past the county lie outside the extract.
 type P = (f64, f64);
 
-/// One road: its points, `highway` value, route number, and whether it is
+/// One road: its points, `highway` value, route number, name, and whether it is
 /// one-way or a roundabout. Roads that share a point meet there.
 #[derive(Clone)]
 struct Way {
     pts: Vec<P>,
     highway: String,
     route: Option<String>,
+    name: Option<String>,
     oneway: bool,
     roundabout: bool,
 }
@@ -35,6 +36,7 @@ fn two(highway: &str, route: &str, pts: &[P]) -> Way {
         pts: pts.to_vec(),
         highway: highway.into(),
         route: (!route.is_empty()).then(|| route.into()),
+        name: None,
         oneway: false,
         roundabout: false,
     }
@@ -135,6 +137,9 @@ fn build(roads: &[Way], numbering: u64) -> RoadNetwork {
         }
         if let Some(r) = &w.route {
             tags.push(("ref".into(), r.clone()));
+        }
+        if let Some(n) = &w.name {
+            tags.push(("name".into(), n.clone()));
         }
         out.push(OsmWay {
             id: number as i64 + 1,
@@ -707,6 +712,64 @@ fn ramps_beside_a_gateway_leave_it_in_place() {
         let (_, skipped) = group_crossings(&build(&roads, 0), 100, pos(CENTER));
         assert_eq!(skipped.get("ramp"), Some(&2), "{skipped:?}");
     }
+    // A slip road of a smaller road is no road of its own either.
+    let roads = [
+        two("primary", "R 1", &[(2.0, 9.0), (2.0, 10.6), (2.0, 40.0)]),
+        one("primary_link", "", &[(2.0, 10.6), (2.3, 10.4), (3.0, 9.0)]),
+    ];
+    check(
+        "a primary road with a slip road",
+        &roads,
+        &[("R 1", (2.0, 9.8), 1)],
+    );
+    let (_, skipped) = group_crossings(&build(&roads, 0), 100, pos(CENTER));
+    assert_eq!(skipped.get("slip road"), Some(&1), "{skipped:?}");
+}
+
+/// A road through a small corner of the county has its two ends close
+/// together. They are one station, which is marked.
+#[test]
+fn both_ends_of_a_road_through_a_corner_are_marked() {
+    let marks = |roads: &[Way]| -> Vec<(usize, bool)> {
+        stations(&build(roads, 0))
+            .iter()
+            .map(|s| (s.links.len(), s.both_ends))
+            .collect()
+    };
+    for hw in CLASSES {
+        // In at the bottom edge and out at the right one, 1.3 km apart.
+        let corner = [
+            (-30.0, 8.5),
+            (-0.5, 8.5),
+            (0.5, 8.5),
+            (0.5, 9.0),
+            (0.5, 11.0),
+            (0.5, 40.0),
+        ];
+        assert_eq!(marks(&[two(hw, "R 1", &corner)]), [(2, true)], "{hw}");
+        let back = [
+            (0.6, 40.0),
+            (0.6, 11.0),
+            (0.6, 9.0),
+            (0.6, 8.4),
+            (-0.5, 8.4),
+            (-30.0, 8.4),
+        ];
+        assert_eq!(
+            marks(&[one(hw, "R 1", &corner), one(hw, "R 1", &back)]),
+            [(4, true)],
+            "{hw}, divided"
+        );
+        // A divided road with one end is not marked.
+        assert_eq!(
+            marks(&[
+                one(hw, "R 1", &[(5.0, 9.0), (5.0, 11.0), (5.0, 40.0)]),
+                one(hw, "R 1", &[(5.1, 40.0), (5.1, 11.0), (5.1, 9.0)]),
+            ]),
+            [(2, false)],
+            "{hw}, one end"
+        );
+    }
 }
 
 #[test]
@@ -896,6 +959,219 @@ fn a_road_that_returns_as_a_local_street_has_no_station() {
     }
 }
 
+/// Side roads on the part of a road that is mapped as a local street.
+#[test]
+fn side_roads_on_a_local_street_change_nothing() {
+    for hw in ["primary", "secondary", "tertiary"] {
+        for outside in ["unclassified", "residential"] {
+            let stretch = |col: f64| {
+                vec![
+                    two(hw, "R 1", &[(2.0, 9.0), (2.0, 10.4)]),
+                    two(
+                        outside,
+                        "R 1",
+                        &[(2.0, 10.4), (2.0, col), (3.5, col), (5.0, col), (5.0, 10.4)],
+                    ),
+                    two(hw, "R 1", &[(5.0, 10.4), (5.0, 9.0)]),
+                ]
+            };
+            let with = |col: f64, side: Way| {
+                let mut roads = stretch(col);
+                roads.push(side);
+                roads
+            };
+            check(
+                &format!("minor road off a {hw} as {outside}"),
+                &with(11.0, two("tertiary", "R 5", &[(3.5, 11.0), (3.5, 40.0)])),
+                &[],
+            );
+            check(
+                &format!("main road off a {hw} as {outside}"),
+                &with(11.0, two("primary", "R 2", &[(3.5, 11.0), (3.5, 40.0)])),
+                &[("R 2", (3.5, 11.0), 1)],
+            );
+            check(
+                &format!("road ending on a {hw} as {outside}"),
+                &with(11.5, two("tertiary", "R 5", &[(3.5, 9.0), (3.5, 11.5)])),
+                &[],
+            );
+            check(
+                &format!("minor road where a {hw} becomes {outside}"),
+                &with(11.0, two("tertiary", "R 5", &[(2.0, 10.4), (0.5, 40.0)])),
+                &[],
+            );
+            check(
+                &format!("one-way road into the point where a {hw} becomes {outside}"),
+                &with(11.0, one("tertiary", "R 9", &[(1.0, 40.0), (2.0, 10.4)])),
+                &[],
+            );
+            // The same street leading away, with a road from the county
+            // ending on it.
+            for join in [10.4, 10.7] {
+                check(
+                    &format!("{hw} away as {outside}, joined at column {join}"),
+                    &[
+                        two(hw, "R 1", &[(2.0, 9.0), (2.0, 10.4)]),
+                        two(outside, "R 1", &[(2.0, 10.4), (2.0, 10.7), (2.0, 40.0)]),
+                        two("tertiary", "R 5", &[(3.0, 9.0), (2.0, join)]),
+                    ],
+                    &[
+                        ("R 1", (2.0, 9.7), 1),
+                        ("R 5", (2.5, 0.5 * (9.0 + join)), 1),
+                    ],
+                );
+            }
+            // A road that goes on under another number, with a street of its
+            // own number turning back.
+            check(
+                &format!("{hw} ahead under another number, {outside} turning back"),
+                &[
+                    two(hw, "R 1", &[(5.0, 9.0), (5.0, 11.0)]),
+                    two("tertiary", "R 7", &[(5.0, 11.0), (5.0, 40.0)]),
+                    two("tertiary", "R 8", &[(3.0, 11.0), (5.0, 11.0)]),
+                    two(outside, "R 1", &[(5.0, 11.0), (7.0, 11.0), (7.0, 9.0)]),
+                ],
+                &[("R 1", (5.0, 10.0), 1)],
+            );
+        }
+    }
+}
+
+/// Two numbered roads can share a street name. The number says which is which.
+#[test]
+fn a_shared_street_name_does_not_join_two_numbered_roads() {
+    let named = |hw: &str, route: &str, name: &str, pts: &[P]| Way {
+        name: Some(name.into()),
+        ..two(hw, route, pts)
+    };
+    for hw in CLASSES {
+        check(
+            &format!("{hw}, two numbers on one street name"),
+            &[
+                named(hw, "R 1", "Main Street", &[(2.0, 9.0), (2.0, 11.0)]),
+                named(
+                    hw,
+                    "R 1",
+                    "North Road",
+                    &[(2.0, 11.0), (0.5, 12.0), (0.5, 40.0)],
+                ),
+                named(
+                    hw,
+                    "R 2",
+                    "Main Street",
+                    &[(2.0, 11.0), (2.0, 12.0), (6.0, 12.0), (6.0, 9.0)],
+                ),
+            ],
+            &[("R 1", (2.0, 10.0), 1), ("R 2", (6.0, 10.5), 1)],
+        );
+        // The number goes on when the name turns back, also after a piece
+        // that has only the name.
+        for piece in ["R 1", ""] {
+            for back in ["", "R 2"] {
+                if piece == back {
+                    continue;
+                }
+                let end = if back.is_empty() { None } else { Some(back) };
+                let mut expected = vec![("R 1", (2.0, 9.75), 1)];
+                expected.extend(end.map(|r| (r, (6.0, 10.5), 1)));
+                check(
+                    &format!("{hw}, piece '{piece}', name back on '{back}'"),
+                    &[
+                        named(hw, "R 1", "Main Street", &[(2.0, 9.0), (2.0, 10.5)]),
+                        named(hw, piece, "Main Street", &[(2.0, 10.5), (2.0, 11.0)]),
+                        named(
+                            hw,
+                            "R 1",
+                            "North Road",
+                            &[(2.0, 11.0), (0.5, 12.0), (0.5, 40.0)],
+                        ),
+                        named(
+                            hw,
+                            back,
+                            "Main Street",
+                            &[(2.0, 11.0), (2.0, 12.0), (6.0, 12.0), (6.0, 9.0)],
+                        ),
+                    ],
+                    &expected,
+                );
+            }
+        }
+        // The same with the other road coming back close by. That road is a
+        // short return under another number, and R 1 still leads away.
+        check(
+            &format!("{hw}, a short way back on the same street"),
+            &[
+                named(hw, "R 1", "Main Street", &[(2.0, 9.0), (2.0, 10.2)]),
+                named(hw, "", "Main Street", &[(2.0, 10.2), (2.0, 10.4)]),
+                named(
+                    hw,
+                    "R 1",
+                    "North Road",
+                    &[(2.0, 10.4), (0.5, 12.0), (0.5, 40.0)],
+                ),
+                named(
+                    hw,
+                    "R 2",
+                    "Main Street",
+                    &[(2.0, 10.4), (2.0, 10.6), (2.6, 10.6), (2.6, 9.0)],
+                ),
+            ],
+            &[("R 1", (2.0, 9.6), 1)],
+        );
+        // A road that changes its number and comes back far away.
+        check(
+            &format!("{hw}, a new number on the same street"),
+            &[
+                named(hw, "R 1", "Main Street", &[(2.0, 9.0), (2.0, 11.0)]),
+                named(
+                    hw,
+                    "R 2",
+                    "Main Street",
+                    &[(2.0, 11.0), (6.0, 11.0), (6.0, 9.0)],
+                ),
+            ],
+            &[("R 1", (2.0, 10.0), 1), ("R 2", (6.0, 10.0), 1)],
+        );
+    }
+}
+
+/// Short one-way entries and exits at a roundabout make a right-angle turn a
+/// little sharper.
+#[test]
+fn a_road_turns_at_a_roundabout_with_separate_entries_and_exits() {
+    for hw in CLASSES {
+        check(
+            &format!("{hw} turning back at a roundabout"),
+            &[
+                Way {
+                    roundabout: true,
+                    ..one(
+                        hw,
+                        "",
+                        &[
+                            (1.98, 10.95),
+                            (1.95, 11.0),
+                            (1.98, 11.05),
+                            (2.05, 11.02),
+                            (2.05, 10.98),
+                            (2.02, 10.95),
+                            (1.98, 10.95),
+                        ],
+                    )
+                },
+                two(hw, "R 1", &[(2.0, 9.0), (2.0, 10.8)]),
+                one(hw, "R 1", &[(2.0, 10.8), (1.98, 10.95)]),
+                one(hw, "R 1", &[(2.02, 10.95), (2.0, 10.8)]),
+                one(hw, "R 1", &[(2.05, 11.02), (2.2, 11.0)]),
+                one(hw, "R 1", &[(2.2, 11.0), (2.05, 10.98)]),
+                two(hw, "R 1", &[(2.2, 11.0), (5.0, 11.0), (5.0, 9.0)]),
+                two("tertiary", "R 5", &[(1.98, 11.05), (1.5, 40.0)]),
+            ],
+            &[],
+        );
+    }
+}
+
 /// One roadway of a divided road cuts across the county's corner and the
 /// other stays outside. The two crossings are opposite ends of a trip through
 /// the county, not two sides of one gateway.
@@ -967,6 +1243,16 @@ fn the_two_directions_are_one_station_when_only_one_weaves() {
                 &[("R 1", (5.1, 9.7), 2)],
             );
         }
+        // So can one of two roadways that lead out side by side.
+        check(
+            &format!("{hw} with a second number on one of three roadways"),
+            &[
+                one(hw, "R 1", &[(5.0, 9.0), (5.0, 11.0), (5.0, 40.0)]),
+                one(hw, "R 1;R 4", &[(5.05, 9.0), (5.05, 11.0), (5.05, 40.0)]),
+                one(hw, "R 1", &[(5.1, 40.0), (5.1, 11.0), (5.1, 9.0)]),
+            ],
+            &[("R 1", (5.05, 10.0), 3)],
+        );
     }
 }
 

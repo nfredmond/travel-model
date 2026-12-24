@@ -640,9 +640,26 @@ pub fn notices(say: &mut dyn FnMut(bool, &str, String), s: &ExternalSetup) {
             true,
             "external-stations",
             format!(
-                "{} station(s) are outside the counties, where a road leads away from one that leaves and comes back: {}. The model loads traffic counts for the study counties only, so such a station can lack its road's own count and take a typical volume, or none. Traffic that stays outside on that road never enters the counties, but the model treats the whole volume as traffic to, from or through the study area. Check each volume, or add the neighboring county to the study.",
+                "{} station(s) are outside the counties, where a road leads away from one that leaves and comes back: {}. The model loads traffic counts for the study counties only, so such a station can lack its road's own count and take a typical volume, or none. Traffic that stays outside on that road never enters the counties, but the model treats the whole volume as traffic to, from or through the study area. Check each volume, and whether the same road already has a station at the county line under another number. Adding the neighboring county to the study avoids both problems.",
                 borrowed.len(),
                 borrowed.join("; ")
+            ),
+        );
+    }
+    let corner: Vec<String> = s
+        .stations
+        .iter()
+        .filter(|st| st.both_ends)
+        .map(|st| format!("{}, {} vehicles a day", st.label(), thousands(st.aadt)))
+        .collect();
+    if !corner.is_empty() {
+        say(
+            true,
+            "external-stations",
+            format!(
+                "{} station(s) may stand for both ends of a road that crosses a small part of the counties: {}. Its crossings lead out in different directions but are close enough to count as one place. Traffic that only passes through that corner is then treated as traffic to, from or through the whole study area. Check each one on a map.",
+                corner.len(),
+                corner.join("; ")
             ),
         );
     }
